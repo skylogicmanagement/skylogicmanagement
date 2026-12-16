@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Search,
   Archive,
+  Trash2,
   X,
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
@@ -223,6 +224,8 @@ export function InventoryPage() {
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null)
   const [movementModalOpen, setMovementModalOpen] = useState(false)
   const [returningItem, setReturningItem] = useState<InventoryItem | null>(null)
+  const [purgeModalOpen, setPurgeModalOpen] = useState(false)
+  const [purgeConfirmation, setPurgeConfirmation] = useState('')
   const [savingMinimumId, setSavingMinimumId] = useState('')
   const [attachmentsItem, setAttachmentsItem] = useState<InventoryItem | null>(null)
   const [itemDraft, setItemDraft] = useState<ItemDraft>(emptyItemDraft)
@@ -547,6 +550,43 @@ export function InventoryPage() {
     setSaving(false)
   }
 
+  async function purgeInventory(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!supabase || !orgId) return
+    if (purgeConfirmation !== 'VACIAR INVENTARIO') {
+      setError('Escribe VACIAR INVENTARIO para confirmar.')
+      return
+    }
+
+    setSaving(true)
+    setError('')
+    setNotice('')
+    const { data: storagePaths, error: purgeError } = await supabase.rpc('purge_inventory', {
+      p_org_id: orgId,
+    })
+    if (purgeError) {
+      setError(purgeError.message)
+      setSaving(false)
+      return
+    }
+
+    setPurgeModalOpen(false)
+    setPurgeConfirmation('')
+    const storageErrors: string[] = []
+    for (let index = 0; index < (storagePaths?.length ?? 0); index += 100) {
+      const { error: removeError } = await supabase.storage
+        .from('sky-logic-private')
+        .remove(storagePaths?.slice(index, index + 100) ?? [])
+      if (removeError) storageErrors.push(removeError.message)
+    }
+    await loadData()
+    setNotice('El inventario quedó vacío. Se conservaron los eventos de auditoría.')
+    if (storageErrors.length > 0) {
+      setError(`Se eliminaron los registros del inventario, pero algunos archivos adjuntos no se pudieron borrar: ${[...new Set(storageErrors)].join('; ')}`)
+    }
+    setSaving(false)
+  }
+
   async function recordMovement(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!supabase || !orgId || !selectedMovement) return
@@ -630,6 +670,7 @@ export function InventoryPage() {
           {canManage && <>
             <button className="secondary-button" type="button" onClick={() => openMovementForm()}><ArrowLeftRight size={16} /> Registrar movimiento</button>
             <button className="primary-button" type="button" onClick={() => openItemForm()}><Plus size={16} /> Nuevo artículo</button>
+            <button className="inventory-purge-button" type="button" onClick={() => { setError(''); setNotice(''); setPurgeConfirmation(''); setPurgeModalOpen(true) }}><Trash2 size={16} /> Vaciar inventario</button>
           </>}
         </div>
       </div>
@@ -802,6 +843,19 @@ export function InventoryPage() {
                 </div>
                 {error && <p className="form-error" role="alert">{error}</p>}
                 <div className="inventory-modal-footer"><button className="secondary-button" type="button" onClick={() => setReturningItem(null)} disabled={saving}>Cancelar</button><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Confirmar retiro'}</button></div>
+              </form>
+            </motion.section>
+          </div>
+        )}
+        {purgeModalOpen && (
+          <div className="inventory-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setPurgeModalOpen(false) }}>
+            <motion.section className="inventory-modal inventory-modal-compact" role="dialog" aria-modal="true" aria-labelledby="inventory-purge-title" initial={reduceMotion ? false : { opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98 }}>
+              <div className="inventory-modal-header"><div><span className="eyebrow">ACCIÓN IRREVERSIBLE</span><h2 id="inventory-purge-title">Vaciar inventario</h2></div><button className="icon-button" type="button" aria-label="Cerrar" onClick={() => setPurgeModalOpen(false)} disabled={saving}><X size={18} /></button></div>
+              <form className="inventory-form" onSubmit={purgeInventory}>
+                <p className="inventory-purge-warning">Se eliminarán permanentemente todos los artículos (incluidos los archivados), existencias, movimientos y adjuntos del inventario de esta organización. Esto quitará también la relación de repuestos de los historiales de mantenimiento. Los eventos de auditoría se conservarán.</p>
+                <label>Escribe <strong>VACIAR INVENTARIO</strong> para confirmar<input required autoComplete="off" value={purgeConfirmation} onChange={(event) => setPurgeConfirmation(event.target.value)} /></label>
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <div className="inventory-modal-footer"><button className="secondary-button" type="button" onClick={() => setPurgeModalOpen(false)} disabled={saving}>Cancelar</button><button className="inventory-purge-button" type="submit" disabled={saving || purgeConfirmation !== 'VACIAR INVENTARIO'}>{saving ? 'Vaciando…' : 'Eliminar inventario'}</button></div>
               </form>
             </motion.section>
           </div>

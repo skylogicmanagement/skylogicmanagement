@@ -27,6 +27,7 @@
    - `supabase/migrations/20261125170000_user_management.sql`
    - `supabase/migrations/20261127130000_farm_flight_and_pilot_workflows.sql`
    - `supabase/migrations/20261215120000_inventory_item_tracking_and_editing.sql`
+   - `supabase/migrations/20261215230000_inventory_reset.sql`
    La migración de alertas usa `create or replace` y se puede volver a ejecutar para
    actualizar la función si se corrige. Si ya la ejecutaste y las alertas muestran un
    error de columna ambigua, vuelve a ejecutar únicamente
@@ -71,6 +72,10 @@
    `20261215120000_inventory_item_tracking_and_editing.sql`, una sola vez. Habilita
    la edición y el archivo de artículos, los códigos internos automáticos y el
    seguimiento individual de piezas instaladas, usadas o dañadas.
+   Si la migración anterior ya fue aplicada, ejecuta únicamente
+   `20261215230000_inventory_reset.sql`, una sola vez. Habilita el vaciado
+   administrativo del inventario y permite retirar del almacenamiento privado los
+   archivos adjuntos que estaban asociados a sus artículos.
 4. Invita a la primera cuenta desde Authentication. No habilites el registro público.
 5. Obtén el UUID de esa cuenta en Authentication y ejecuta, reemplazando el texto
    marcador:

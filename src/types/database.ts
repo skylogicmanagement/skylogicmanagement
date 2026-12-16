@@ -688,6 +688,10 @@ export interface Database {
         }
         Returns: string
       }
+      purge_inventory: {
+        Args: { p_org_id: string }
+        Returns: string[]
+      }
       record_inventory_movement: {
         Args: {
           p_org_id: string
