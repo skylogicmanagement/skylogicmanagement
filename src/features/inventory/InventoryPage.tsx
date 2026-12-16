@@ -4,17 +4,24 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Archive,
+  Activity,
+  Boxes,
   Check,
+  CheckCircle2,
   CircleDollarSign,
+  Drone,
+  FileText,
+  Gauge,
   Package,
   Paperclip,
   Pencil,
   Plus,
   RefreshCw,
   Search,
-  Archive,
   Trash2,
   X,
+  Wrench,
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { supabase } from '../../lib/supabase'
@@ -63,6 +70,8 @@ type InventoryMovement = {
   created_by: string
   created_at: string
 }
+
+type InventoryStatusFilter = 'all' | 'available' | 'used' | 'installed' | 'maintenance' | 'damaged' | 'retired'
 
 type ItemDraft = {
   name: string
@@ -154,6 +163,44 @@ const unitStatusLabels: Record<InventoryItem['condition_status'], string> = {
   disposed: 'Desechada',
 }
 
+const inventoryStatusPresentation: Record<InventoryStatusFilter, { label: string; tone: string }> = {
+  all: { label: 'Todos', tone: 'neutral' },
+  available: { label: 'Disponible', tone: 'available' },
+  used: { label: 'Usada · reutilizable', tone: 'used' },
+  installed: { label: 'En dron', tone: 'installed' },
+  maintenance: { label: 'En mantenimiento', tone: 'maintenance' },
+  damaged: { label: 'Dañada', tone: 'damaged' },
+  retired: { label: 'Fuera de servicio', tone: 'retired' },
+}
+
+const inventoryStatusFilters: InventoryStatusFilter[] = [
+  'all',
+  'available',
+  'used',
+  'installed',
+  'maintenance',
+  'damaged',
+  'retired',
+]
+
+function getInventoryStatus(item: InventoryItem): InventoryStatusFilter {
+  if (!item.active || item.condition_status === 'disposed') return 'retired'
+  if (!item.is_serialized) return 'available'
+  switch (item.condition_status) {
+    case 'available': return 'available'
+    case 'used': return 'used'
+    case 'installed': return 'installed'
+    case 'repair': return 'maintenance'
+    case 'damaged': return 'damaged'
+  }
+}
+
+function getInventoryUnitCount(item: InventoryItem) {
+  if (!item.active) return 0
+  if (item.is_serialized && ['installed', 'repair'].includes(item.condition_status)) return 1
+  return Number(item.quantity_on_hand)
+}
+
 function isStoredUnitCondition(
   status: InventoryItem['condition_status'],
 ): status is 'available' | 'used' | 'damaged' {
@@ -214,6 +261,7 @@ export function InventoryPage() {
   const reduceMotion = useReducedMotion()
   const [orgId, setOrgId] = useState('')
   const [items, setItems] = useState<InventoryItem[]>([])
+  const [archivedItems, setArchivedItems] = useState<InventoryItem[]>([])
   const [allItemNames, setAllItemNames] = useState<Map<string, string>>(new Map())
   const [catalogNames, setCatalogNames] = useState<string[]>([])
   const [existingCodes, setExistingCodes] = useState<string[]>([])
@@ -223,12 +271,15 @@ export function InventoryPage() {
   const [assets, setAssets] = useState<Asset[]>([])
   const [maintenanceRecords, setMaintenanceRecords] = useState<MaintenanceRecord[]>([])
   const [movements, setMovements] = useState<InventoryMovement[]>([])
+  const [canRead, setCanRead] = useState(false)
   const [canManage, setCanManage] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [exportingPdf, setExportingPdf] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<InventoryStatusFilter>('all')
   const [itemModalOpen, setItemModalOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null)
   const [movementModalOpen, setMovementModalOpen] = useState(false)
@@ -294,6 +345,7 @@ export function InventoryPage() {
       assetsResult,
       maintenanceResult,
       catalogResult,
+      archivedItemsResult,
     ] = await Promise.all([
       supabase.from('inventory_items')
         .select('id, internal_code, name, category, manufacturer_reference, unit, quantity_on_hand, minimum_quantity, location_id, supplier_id, unit_value, active, notes, is_serialized, serial_number, manufacturer, model, acquired_on, condition_status, installed_asset_id')
@@ -330,6 +382,11 @@ export function InventoryPage() {
       supabase.from('inventory_items')
         .select('id, name, internal_code')
         .eq('org_id', currentOrgId),
+      supabase.from('inventory_items')
+        .select('id, internal_code, name, category, manufacturer_reference, unit, quantity_on_hand, minimum_quantity, location_id, supplier_id, unit_value, active, notes, is_serialized, serial_number, manufacturer, model, acquired_on, condition_status, installed_asset_id')
+        .eq('org_id', currentOrgId)
+        .eq('active', false)
+        .order('internal_code'),
     ])
     const firstError = itemsResult.error
       ?? balancesResult.error
@@ -339,12 +396,14 @@ export function InventoryPage() {
       ?? assetsResult.error
       ?? maintenanceResult.error
       ?? catalogResult.error
+      ?? archivedItemsResult.error
     if (firstError) {
       setError(firstError.message)
       setLoading(false)
       return
     }
     setItems(itemsResult.data ?? [])
+    setArchivedItems(archivedItemsResult.data ?? [])
     const catalogRows = catalogResult.data ?? []
     setCatalogNames([...new Set(catalogRows.map((item) => item.name))].sort((a, b) => a.localeCompare(b, 'es')))
     setExistingCodes(catalogRows.map((item) => item.internal_code))
@@ -355,6 +414,7 @@ export function InventoryPage() {
     setMovements(movementsResult.data ?? [])
     setAssets(assetsResult.data ?? [])
     setMaintenanceRecords(maintenanceResult.data ?? [])
+    setCanRead(readPermission.data === true || managePermission.data === true)
     setCanManage(managePermission.data === true)
     setLoading(false)
   }, [])
@@ -386,10 +446,19 @@ export function InventoryPage() {
   const assetNames = useMemo(() => new Map(assets.map((asset) => [asset.id, `${asset.name} · ${asset.internal_code}`])), [assets])
   const itemNameSuggestions = [...new Set([...suggestedItemNames, ...catalogNames])].sort((a, b) => a.localeCompare(b, 'es'))
   const generatedCodePreview = previewInventoryCode(itemDraft.name, existingCodes)
+  const allInventoryItems = useMemo(() => [...items, ...archivedItems], [archivedItems, items])
+  const statusCounts = useMemo(() => Object.fromEntries(inventoryStatusFilters.map((status) => [
+    status,
+    status === 'all'
+      ? allInventoryItems.length
+      : allInventoryItems.filter((item) => getInventoryStatus(item) === status).length,
+  ])) as Record<InventoryStatusFilter, number>, [allInventoryItems])
   const filteredItems = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
-    if (!normalized) return items
-    return items.filter((item) => [
+    return allInventoryItems.filter((item) => {
+      if (statusFilter !== 'all' && getInventoryStatus(item) !== statusFilter) return false
+      if (!normalized) return true
+      return [
       item.internal_code,
       item.name,
       item.category,
@@ -397,8 +466,9 @@ export function InventoryPage() {
       item.manufacturer,
       item.model,
       item.manufacturer_reference,
-    ].some((value) => value?.toLocaleLowerCase().includes(normalized)))
-  }, [items, query])
+      ].some((value) => value?.toLocaleLowerCase().includes(normalized))
+    })
+  }, [allInventoryItems, query, statusFilter])
   const selectedItem = items.find((item) => item.id === movementDraft.item_id)
   const selectedMovement = movementOptions.find((option) => option.code === movementDraft.movement_type)
   const availableMovementOptions = selectedItem?.is_serialized
@@ -414,7 +484,14 @@ export function InventoryPage() {
   const linkedMaintenanceRecords = maintenanceRecords.filter((record) =>
     (!movementDraft.asset_id || record.asset_id === movementDraft.asset_id)
       && (record.status === 'open' || record.status === 'in_progress' || record.status === 'completed'))
-  const itemsWithStock = items.filter((item) => Number(item.quantity_on_hand) > 0).length
+  const totalPhysicalUnits = items.reduce((total, item) => total + getInventoryUnitCount(item), 0)
+  const unitsByStatus = useMemo(() => ({
+    available: items.filter((item) => getInventoryStatus(item) === 'available').reduce((total, item) => total + getInventoryUnitCount(item), 0),
+    used: items.filter((item) => getInventoryStatus(item) === 'used').reduce((total, item) => total + getInventoryUnitCount(item), 0),
+    installed: items.filter((item) => getInventoryStatus(item) === 'installed').reduce((total, item) => total + getInventoryUnitCount(item), 0),
+    maintenance: items.filter((item) => getInventoryStatus(item) === 'maintenance').reduce((total, item) => total + getInventoryUnitCount(item), 0),
+    damaged: items.filter((item) => getInventoryStatus(item) === 'damaged').reduce((total, item) => total + getInventoryUnitCount(item), 0),
+  }), [items])
   const totalValue = items.reduce((sum, item) => sum + Number(item.quantity_on_hand) * Number(item.unit_value ?? 0), 0)
   const serializedCount = items.filter((item) => item.is_serialized).length
   const lowStockItems = items.filter((item) => {
@@ -722,6 +799,284 @@ export function InventoryPage() {
     return true
   }
 
+  async function exportInventoryPdf() {
+    if (!supabase || !orgId) return
+    setExportingPdf(true)
+    setError('')
+    setNotice('')
+    const pdfModules = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]).catch((error: unknown) => {
+      setError(`No se pudieron cargar las herramientas para generar el PDF: ${error instanceof Error ? error.message : String(error)}`)
+      setExportingPdf(false)
+      return null
+    })
+    if (!pdfModules) return
+    const [{ jsPDF }, { default: autoTable }] = pdfModules
+
+    const [itemsResult, balancesResult, locationsResult, assetsResult] = await Promise.all([
+      supabase.from('inventory_items')
+        .select('id, internal_code, name, category, manufacturer_reference, unit, quantity_on_hand, minimum_quantity, location_id, supplier_id, unit_value, active, notes, is_serialized, serial_number, manufacturer, model, acquired_on, condition_status, installed_asset_id')
+        .eq('org_id', orgId)
+        .order('internal_code'),
+      supabase.from('inventory_location_balances')
+        .select('item_id, location_id, quantity_on_hand')
+        .eq('org_id', orgId),
+      supabase.from('locations')
+        .select('id, name')
+        .eq('org_id', orgId),
+      supabase.from('assets')
+        .select('id, internal_code, name')
+        .eq('org_id', orgId),
+    ])
+    const reportError = itemsResult.error
+      ?? balancesResult.error
+      ?? locationsResult.error
+      ?? assetsResult.error
+    if (reportError) {
+      setError(`No se pudo generar el PDF con los datos actuales: ${reportError.message}`)
+      setExportingPdf(false)
+      return
+    }
+
+    const reportItems = itemsResult.data ?? []
+    const reportBalances = balancesResult.data ?? []
+    const pdfLocationNames = new Map((locationsResult.data ?? []).map((location) => [location.id, location.name]))
+    const pdfAssetNames = new Map((assetsResult.data ?? []).map((asset) => [asset.id, `${asset.name} · ${asset.internal_code}`]))
+    const groupStatuses: Exclude<InventoryStatusFilter, 'all'>[] = [
+      'available',
+      'used',
+      'installed',
+      'maintenance',
+      'damaged',
+      'retired',
+    ]
+    const groupedItems = new Map(groupStatuses.map((status) => [
+      status,
+      reportItems.filter((item) => getInventoryStatus(item) === status),
+    ]))
+    const groupLabels: Record<Exclude<InventoryStatusFilter, 'all'>, string> = {
+      available: 'Disponible / en buen estado',
+      used: 'Usada / reutilizable',
+      installed: 'Instalada en dron',
+      maintenance: 'En mantenimiento',
+      damaged: 'Dañada',
+      retired: 'Fuera de servicio',
+    }
+    const groupUnits = (status: Exclude<InventoryStatusFilter, 'all'>) => (
+      groupedItems.get(status)?.reduce((total, item) => total + getInventoryUnitCount(item), 0) ?? 0
+    )
+    const activeReportItems = reportItems.filter((item) => item.active)
+    const totalReportUnits = activeReportItems.reduce((total, item) => total + getInventoryUnitCount(item), 0)
+    const estimatedValue = activeReportItems.reduce(
+      (total, item) => total + Number(item.quantity_on_hand) * Number(item.unit_value ?? 0),
+      0,
+    )
+    const generatedAt = new Intl.DateTimeFormat('es-CO', {
+      dateStyle: 'long',
+      timeStyle: 'short',
+    }).format(new Date())
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
+    doc.setProperties({
+      title: 'Informe de inventario · Sky Logic',
+      subject: 'Resumen actualizado del inventario y sus estados',
+      author: 'Sky Logic',
+    })
+
+    doc.setFillColor(12, 27, 49)
+    doc.rect(0, 0, 297, 34, 'F')
+    doc.setTextColor(104, 176, 255)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(10)
+    doc.text('SKY LOGIC', 15, 12)
+    doc.setTextColor(255, 255, 255)
+    doc.setFontSize(20)
+    doc.text('Informe de inventario', 15, 23)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8)
+    doc.text('Gestión de operaciones', 282, 13, { align: 'right' })
+    doc.text(`Generado el ${generatedAt}`, 282, 22, { align: 'right' })
+
+    const summaryMetrics = [
+      { label: 'Referencias activas', value: String(activeReportItems.length), color: [49, 139, 240] as [number, number, number] },
+      { label: 'Unidades físicas', value: String(totalReportUnits), color: [49, 139, 240] as [number, number, number] },
+      { label: 'Disponibles', value: String(groupUnits('available')), color: [35, 198, 161] as [number, number, number] },
+      { label: 'Usadas · reutilizables', value: String(groupUnits('used')), color: [115, 160, 230] as [number, number, number] },
+      { label: 'En dron', value: String(groupUnits('installed')), color: [170, 132, 255] as [number, number, number] },
+      { label: 'En mantenimiento', value: String(groupUnits('maintenance')), color: [231, 167, 73] as [number, number, number] },
+      { label: 'Dañadas', value: String(groupUnits('damaged')), color: [241, 104, 104] as [number, number, number] },
+      { label: 'Fuera de servicio', value: String(groupedItems.get('retired')?.length ?? 0), color: [130, 140, 155] as [number, number, number] },
+    ]
+    summaryMetrics.forEach((metric, index) => {
+      const column = index % 4
+      const row = Math.floor(index / 4)
+      const x = 15 + column * 67
+      const y = 43 + row * 28
+      doc.setFillColor(246, 249, 253)
+      doc.setDrawColor(224, 231, 239)
+      doc.roundedRect(x, y, 62, 23, 2, 2, 'FD')
+      doc.setFillColor(...metric.color)
+      doc.roundedRect(x, y, 2, 23, 1, 1, 'F')
+      doc.setTextColor(83, 96, 114)
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(7)
+      doc.text(metric.label, x + 6, y + 7)
+      doc.setTextColor(22, 38, 59)
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(14)
+      doc.text(metric.value, x + 6, y + 18)
+    })
+
+    doc.setTextColor(22, 38, 59)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(11)
+    doc.text('Distribución por estado', 15, 107)
+    autoTable(doc, {
+      startY: 111,
+      margin: { left: 15, right: 15 },
+      head: [['Estado', 'Referencias', 'Unidades físicas']],
+      body: groupStatuses.map((status) => [
+        groupLabels[status],
+        String(groupedItems.get(status)?.length ?? 0),
+        status === 'retired' ? '—' : String(groupUnits(status)),
+      ]),
+      theme: 'grid',
+      headStyles: { fillColor: [20, 45, 76], textColor: [255, 255, 255], fontSize: 8 },
+      styles: { font: 'helvetica', fontSize: 8, cellPadding: 2.5, textColor: [42, 54, 70] },
+      alternateRowStyles: { fillColor: [246, 249, 253] },
+      columnStyles: { 1: { halign: 'center' }, 2: { halign: 'center' } },
+    })
+
+    doc.addPage()
+    doc.setFillColor(12, 27, 49)
+    doc.rect(0, 0, 297, 24, 'F')
+    doc.setTextColor(255, 255, 255)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(13)
+    doc.text('Resumen por categoría', 15, 15)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8)
+    doc.setTextColor(83, 96, 114)
+    doc.text(`Valor estimado del stock activo: ${formatCurrency(estimatedValue)}. Las referencias fuera de servicio no cuentan como unidades activas.`, 15, 28)
+    const categorySummary = new Map<string, {
+      references: number
+      units: number
+      damaged: number
+      maintenance: number
+      retired: number
+    }>()
+    reportItems.forEach((item) => {
+      const category = item.category || 'Sin categoría'
+      const summary = categorySummary.get(category) ?? { references: 0, units: 0, damaged: 0, maintenance: 0, retired: 0 }
+      summary.references += 1
+      summary.units += getInventoryUnitCount(item)
+      if (getInventoryStatus(item) === 'damaged') summary.damaged += getInventoryUnitCount(item)
+      if (getInventoryStatus(item) === 'maintenance') summary.maintenance += getInventoryUnitCount(item)
+      if (getInventoryStatus(item) === 'retired') summary.retired += 1
+      categorySummary.set(category, summary)
+    })
+    autoTable(doc, {
+      startY: 34,
+      margin: { left: 15, right: 15 },
+      head: [['Categoría', 'Referencias', 'Unidades activas', 'Dañadas', 'En mantenimiento', 'Fuera de servicio']],
+      body: [...categorySummary.entries()]
+        .sort(([left], [right]) => left.localeCompare(right, 'es'))
+        .map(([category, summary]) => [
+          category,
+          String(summary.references),
+          String(summary.units),
+          String(summary.damaged),
+          String(summary.maintenance),
+          String(summary.retired),
+        ]),
+      theme: 'grid',
+      headStyles: { fillColor: [20, 45, 76], textColor: [255, 255, 255], fontSize: 8 },
+      styles: { font: 'helvetica', fontSize: 8, cellPadding: 2.5, textColor: [42, 54, 70] },
+      alternateRowStyles: { fillColor: [246, 249, 253] },
+    })
+    const statusColors: Record<Exclude<InventoryStatusFilter, 'all'>, [number, number, number]> = {
+      available: [35, 150, 122],
+      used: [82, 122, 184],
+      installed: [116, 87, 190],
+      maintenance: [181, 127, 37],
+      damaged: [190, 69, 69],
+      retired: [95, 105, 120],
+    }
+    const pdfRowsForItem = (item: (typeof reportItems)[number]) => {
+      const itemLocationBalances = reportBalances.filter((balance) => balance.item_id === item.id && balance.quantity_on_hand > 0)
+      const locationSummary = item.installed_asset_id
+        ? pdfAssetNames.get(item.installed_asset_id) ?? 'Dron'
+        : itemLocationBalances.map((balance) => (
+          `${pdfLocationNames.get(balance.location_id ?? '') ?? 'Sin ubicación'} · ${formatQuantity(Number(balance.quantity_on_hand), item.unit)}`
+        )).join(' / ') || pdfLocationNames.get(item.location_id ?? '') || 'Sin ubicación registrada'
+      const reportStatus = getInventoryStatus(item)
+      return [
+        item.name,
+        item.internal_code,
+        item.category,
+        formatQuantity(getInventoryUnitCount(item), item.unit),
+        item.serial_number ?? '—',
+        locationSummary,
+        inventoryStatusPresentation[reportStatus].label,
+      ]
+    }
+
+    groupStatuses.forEach((status) => {
+      doc.addPage()
+      autoTable(doc, {
+        startY: 35,
+        margin: { top: 35, left: 12, right: 12, bottom: 14 },
+        head: [['Elemento', 'Código', 'Categoría', 'Cantidad', 'N.º de serie', 'Ubicación / activo', 'Estado']],
+        body: (groupedItems.get(status) ?? [])
+          .slice()
+          .sort((left, right) => left.name.localeCompare(right.name, 'es'))
+          .map(pdfRowsForItem),
+        theme: 'grid',
+        headStyles: { fillColor: statusColors[status], textColor: [255, 255, 255], fontSize: 7 },
+        styles: { font: 'helvetica', fontSize: 7, cellPadding: 2, overflow: 'linebreak', textColor: [42, 54, 70] },
+        alternateRowStyles: { fillColor: [246, 249, 253] },
+        columnStyles: {
+          0: { cellWidth: 42 },
+          1: { cellWidth: 35 },
+          2: { cellWidth: 31 },
+          3: { cellWidth: 21, halign: 'right' },
+          4: { cellWidth: 31 },
+          5: { cellWidth: 58 },
+          6: { cellWidth: 43 },
+        },
+        didDrawPage: () => {
+          doc.setFillColor(12, 27, 49)
+          doc.rect(0, 0, 297, 25, 'F')
+          doc.setTextColor(104, 176, 255)
+          doc.setFont('helvetica', 'bold')
+          doc.setFontSize(8)
+          doc.text('SKY LOGIC · INVENTARIO', 12, 9)
+          doc.setTextColor(255, 255, 255)
+          doc.setFontSize(12)
+          doc.text(groupLabels[status], 12, 19)
+        },
+      })
+    })
+
+    const pageCount = doc.getNumberOfPages()
+    for (let page = 1; page <= pageCount; page += 1) {
+      doc.setPage(page)
+      doc.setDrawColor(220, 227, 236)
+      doc.line(12, 201, 285, 201)
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(7)
+      doc.setTextColor(110, 122, 138)
+      doc.text(`Sky Logic · Informe de inventario · ${generatedAt}`, 12, 206)
+      doc.text(`Página ${page} de ${pageCount}`, 285, 206, { align: 'right' })
+    }
+
+    const fileDate = new Date().toISOString().slice(0, 10)
+    doc.save(`sky-logic-inventario-${fileDate}.pdf`)
+    setNotice('Informe PDF generado con datos actualizados de Supabase.')
+    setExportingPdf(false)
+  }
+
   return (
     <motion.section className="inventory-page" initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
       <div className="inventory-toolbar">
@@ -735,6 +1090,7 @@ export function InventoryPage() {
             <input aria-label="Buscar artículos" placeholder="Buscar código, nombre o serie" value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>
           <button className="icon-button" type="button" aria-label="Actualizar inventario" onClick={() => { setLoading(true); void loadData() }} disabled={loading}><RefreshCw size={17} /></button>
+          {canRead && <button className="secondary-button" type="button" onClick={() => void exportInventoryPdf()} disabled={loading || exportingPdf}><FileText size={16} /> {exportingPdf ? 'Generando PDF…' : 'Descargar informe'}</button>}
           {canManage && <>
             <button className="secondary-button" type="button" onClick={() => openMovementForm()}><ArrowLeftRight size={16} /> Registrar movimiento</button>
             <button className="primary-button" type="button" onClick={() => openItemForm()}><Plus size={16} /> Nuevo artículo</button>
@@ -747,10 +1103,16 @@ export function InventoryPage() {
       {notice && <div className="inline-success" role="status"><Check size={16} />{notice}</div>}
 
       <div className="inventory-stats">
-        <article><span className="inventory-stat-icon inventory-stat-blue"><Package size={18} /></span><div><strong>{items.length}</strong><small>Artículos activos</small></div></article>
-        <article><span className="inventory-stat-icon inventory-stat-green"><ArrowDownLeft size={18} /></span><div><strong>{itemsWithStock}</strong><small>Artículos con existencia</small></div></article>
-        <article><span className="inventory-stat-icon inventory-stat-amber"><CircleDollarSign size={18} /></span><div><strong>{formatCurrency(totalValue)}</strong><small>Valor estimado del stock</small></div></article>
-        <article><span className="inventory-stat-icon inventory-stat-purple"><AlertTriangle size={18} /></span><div><strong>{lowStockItems.length}</strong><small>Alertas de inventario</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-blue"><Boxes size={18} /></span><div><strong>{items.length}</strong><small>Referencias activas</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-blue"><Package size={18} /></span><div><strong>{totalPhysicalUnits}</strong><small>Unidades en gestión</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-green"><CheckCircle2 size={18} /></span><div><strong>{unitsByStatus.available}</strong><small>Disponibles</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-used"><Activity size={18} /></span><div><strong>{unitsByStatus.used}</strong><small>Usadas · reutilizables</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-purple"><Drone size={18} /></span><div><strong>{unitsByStatus.installed}</strong><small>En dron</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-amber"><Wrench size={18} /></span><div><strong>{unitsByStatus.maintenance}</strong><small>En mantenimiento</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-red"><AlertTriangle size={18} /></span><div><strong>{unitsByStatus.damaged}</strong><small>Dañadas</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-gray"><Archive size={18} /></span><div><strong>{archivedItems.length}</strong><small>Fuera de servicio</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-amber"><CircleDollarSign size={18} /></span><div><strong>{formatCurrency(totalValue)}</strong><small>Valor estimado del stock</small></div></article>
+        <article className="inventory-stat-card"><span className="inventory-stat-icon inventory-stat-purple"><Gauge size={18} /></span><div><strong>{lowStockItems.length}</strong><small>Alertas de inventario</small></div></article>
       </div>
 
       {lowStockItems.length > 0 && (
@@ -774,41 +1136,62 @@ export function InventoryPage() {
 
       <section className="inventory-section">
         <div className="inventory-section-heading">
-          <div><h2>Artículos</h2><p>El stock se modifica únicamente mediante movimientos registrados.</p></div>
-          <span>{serializedCount} con seguimiento individual</span>
+          <div><h2>Inventario por estado</h2><p>Filtra las referencias y unidades por su condición actual.</p></div>
+          <span>{filteredItems.length} de {allInventoryItems.length} referencias · {serializedCount} con seguimiento individual</span>
         </div>
+        <nav className="inventory-status-filters" aria-label="Filtrar artículos por estado">
+          {inventoryStatusFilters.map((status) => (
+            <button
+              className={`inventory-filter-chip${statusFilter === status ? ' is-active' : ''}${status === 'all' ? '' : ` filter-${inventoryStatusPresentation[status].tone}`}`}
+              type="button"
+              key={status}
+              aria-pressed={statusFilter === status}
+              onClick={() => setStatusFilter(status)}
+            >
+              {inventoryStatusPresentation[status].label}<span>{statusCounts[status]}</span>
+            </button>
+          ))}
+        </nav>
         {loading ? <div className="inventory-empty">Cargando inventario…</div> : filteredItems.length === 0 ? (
-          <div className="inventory-empty"><Package size={26} /><strong>{query ? 'Sin resultados' : 'Aún no hay artículos'}</strong><span>{query ? 'Prueba con otro código, nombre o número de serie.' : 'Registra el primer repuesto para comenzar a controlar existencias.'}</span></div>
+          <div className="inventory-empty"><Package size={26} /><strong>{query || statusFilter !== 'all' ? 'Sin resultados' : 'Aún no hay artículos'}</strong><span>{query ? 'Prueba con otro código, nombre o número de serie.' : statusFilter !== 'all' ? 'No hay referencias en este estado.' : 'Registra el primer repuesto para comenzar a controlar existencias.'}</span></div>
         ) : (
           <div className="inventory-item-list">
             {filteredItems.map((item) => {
+              const status = getInventoryStatus(item)
+              const presentation = inventoryStatusPresentation[status]
               const itemBalances = balances.filter((balance) => balance.item_id === item.id && balance.quantity_on_hand > 0)
               const storedLocation = locationNames.get(item.location_id ?? '')
-              const locationSummary = itemBalances.length
-                ? itemBalances.map((balance) => `${locationNames.get(balance.location_id ?? '') ?? 'Sin ubicación'} · ${formatQuantity(Number(balance.quantity_on_hand), item.unit)}`).join(' / ')
-                : item.is_serialized && item.condition_status !== 'installed' && storedLocation
-                  ? `${storedLocation} · Sin existencia disponible`
-                  : 'Sin ubicación con existencias'
+              const locationSummary = !item.active
+                ? 'Fuera de servicio'
+                : item.installed_asset_id
+                  ? assetNames.get(item.installed_asset_id) ?? 'Dron'
+                  : itemBalances.length
+                    ? itemBalances.map((balance) => `${locationNames.get(balance.location_id ?? '') ?? 'Sin ubicación'} · ${formatQuantity(Number(balance.quantity_on_hand), item.unit)}`).join(' / ')
+                    : storedLocation ?? 'Sin ubicación con existencias'
               return (
-                <article className="inventory-item-card" key={item.id}>
-                  <div className="inventory-item-identity">
+                <article className={`inventory-item-card inventory-item-card-${presentation.tone}`} key={item.id}>
+                  <div className="inventory-item-card-heading">
                     <span className="inventory-item-icon"><Package size={18} /></span>
-                    <div><strong>{item.name}</strong><span>{item.internal_code} · {item.category}{item.is_serialized ? ' · Por unidad' : ' · Por cantidad'}</span></div>
+                    <div className="inventory-item-title">
+                      <strong>{item.name}</strong>
+                      <span>{item.category} · {item.is_serialized ? 'Seguimiento individual' : 'Control por cantidad'}</span>
+                    </div>
+                    <span className={`inventory-status inventory-status-${presentation.tone}`}>{presentation.label}</span>
                   </div>
+                  <div className="inventory-item-code"><span>Código interno</span><strong>{item.internal_code}</strong></div>
                   <div className="inventory-item-details">
+                    <span><small>Cantidad</small><strong>{formatQuantity(getInventoryUnitCount(item), item.unit)}</strong></span>
                     {item.serial_number && <span><small>N.º de serie</small><strong>{item.serial_number}</strong></span>}
-                    <span><small>Existencia</small><strong>{formatQuantity(Number(item.quantity_on_hand), item.unit)}</strong></span>
-                    {item.is_serialized && <span><small>Estado</small><strong className={`inventory-status inventory-status-${item.condition_status}`}>{unitStatusLabels[item.condition_status]}</strong></span>}
-                    {item.installed_asset_id && <span><small>Dron</small><strong>{assetNames.get(item.installed_asset_id) ?? 'Dron'}</strong></span>}
+                    <span><small>Ubicación / activo</small><strong>{locationSummary}</strong></span>
+                    {item.installed_asset_id && <span><small>Asignado a</small><strong>{assetNames.get(item.installed_asset_id) ?? 'Dron'}</strong></span>}
                     <span><small>Nivel mínimo</small><strong>{Number(item.minimum_quantity) > 0 ? formatQuantity(Number(item.minimum_quantity), item.unit) : 'Sin configurar'}</strong></span>
-                    <span><small>Ubicación(es)</small><strong>{locationSummary}</strong></span>
                     <span><small>Fabricante / modelo</small><strong>{[item.manufacturer, item.model, item.manufacturer_reference].filter(Boolean).join(' · ') || '—'}</strong></span>
                     <span><small>Proveedor</small><strong>{supplierNames.get(item.supplier_id ?? '') ?? '—'}</strong></span>
                     <span><small>Valor unitario</small><strong>{formatCurrency(item.unit_value)}</strong></span>
                   </div>
                   <div className="inventory-item-actions">
                     <button className="inventory-item-move" type="button" onClick={() => setAttachmentsItem(item)}><Paperclip size={15} /><span>Adjuntos</span></button>
-                    {canManage && <>
+                    {canManage && item.active && <>
                       {item.is_serialized && item.condition_status === 'installed' && <button className="inventory-item-move" type="button" onClick={() => { setError(''); setReturnDraft({ condition: 'available', location_id: '', reason: '' }); setReturningItem(item) }}><ArrowDownLeft size={15} /><span>Retirar de dron</span></button>}
                       {item.is_serialized && isStoredUnitCondition(item.condition_status) && Number(item.quantity_on_hand) === 1 && <button className="inventory-item-move" type="button" onClick={() => {
                         const condition = item.condition_status
