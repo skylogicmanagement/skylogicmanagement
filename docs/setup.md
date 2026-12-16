@@ -26,6 +26,7 @@
    - `supabase/migrations/20261125165000_maintenance_reporting_access.sql`
    - `supabase/migrations/20261125170000_user_management.sql`
    - `supabase/migrations/20261127130000_farm_flight_and_pilot_workflows.sql`
+   - `supabase/migrations/20261215120000_inventory_item_tracking_and_editing.sql`
    La migración de alertas usa `create or replace` y se puede volver a ejecutar para
    actualizar la función si se corrige. Si ya la ejecutaste y las alertas muestran un
    error de columna ambigua, vuelve a ejecutar únicamente
@@ -66,6 +67,10 @@
    `20261127130000_farm_flight_and_pilot_workflows.sql` desde SQL Editor, una sola vez.
    Esta migración permite registrar horas por operación conservando las lecturas históricas
    del horómetro y evita asignar un piloto que ya esté en una operación abierta.
+   Si las migraciones anteriores ya están aplicadas, ejecuta únicamente
+   `20261215120000_inventory_item_tracking_and_editing.sql`, una sola vez. Habilita
+   la edición y el archivo de artículos, los códigos internos automáticos y el
+   seguimiento individual de piezas instaladas, usadas o dañadas.
 4. Invita a la primera cuenta desde Authentication. No habilites el registro público.
 5. Obtén el UUID de esa cuenta en Authentication y ejecuta, reemplazando el texto
    marcador:

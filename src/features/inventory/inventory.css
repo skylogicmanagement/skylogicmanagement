@@ -248,6 +248,29 @@
   line-height: 1.45;
 }
 
+.inventory-status {
+  width: fit-content;
+  padding: 4px 7px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 8px !important;
+  line-height: 1.2 !important;
+}
+
+.inventory-status-available {
+  color: #55d5b5 !important;
+}
+
+.inventory-status-installed,
+.inventory-status-repair {
+  color: #e6bd78 !important;
+}
+
+.inventory-status-used,
+.inventory-status-damaged {
+  color: #f28a8a !important;
+}
+
 .inventory-item-move {
   display: inline-flex;
   align-items: center;
@@ -266,6 +289,11 @@
 
 .inventory-item-move:hover {
   border-color: #318bf0;
+}
+
+.inventory-item-move:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .inventory-item-actions {

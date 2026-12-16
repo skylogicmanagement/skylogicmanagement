@@ -377,6 +377,8 @@ export interface Database {
           manufacturer: string | null
           model: string | null
           acquired_on: string | null
+          condition_status: 'available' | 'installed' | 'used' | 'damaged' | 'repair'
+          installed_asset_id: string | null
           created_by: string
           created_at: string
         },
@@ -651,6 +653,38 @@ export interface Database {
           p_supplier_id: string | null
           p_unit_value: number | null
           p_notes: string | null
+        }
+        Returns: string
+      }
+      update_inventory_item: {
+        Args: {
+          p_org_id: string
+          p_item_id: string
+          p_name: string
+          p_category: string
+          p_unit: string
+          p_manufacturer_reference: string | null
+          p_manufacturer: string | null
+          p_model: string | null
+          p_serial_number: string | null
+          p_acquired_on: string | null
+          p_supplier_id: string | null
+          p_unit_value: number | null
+          p_notes: string | null
+        }
+        Returns: undefined
+      }
+      archive_inventory_item: {
+        Args: { p_org_id: string; p_item_id: string }
+        Returns: undefined
+      }
+      return_inventory_unit: {
+        Args: {
+          p_org_id: string
+          p_item_id: string
+          p_condition: string
+          p_location_id: string
+          p_reason: string
         }
         Returns: string
       }
