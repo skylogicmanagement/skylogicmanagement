@@ -30,6 +30,7 @@
    - `supabase/migrations/20261215230000_inventory_reset.sql`
    - `supabase/migrations/20261216110000_inventory_unit_condition_lifecycle.sql`
    - `supabase/migrations/20261216150000_global_serial_number_uniqueness.sql`
+   - `supabase/migrations/20261216160000_inventory_bulk_item_condition.sql`
    La migración de alertas usa `create or replace` y se puede volver a ejecutar para
    actualizar la función si se corrige. Si ya la ejecutaste y las alertas muestran un
    error de columna ambigua, vuelve a ejecutar únicamente
@@ -88,6 +89,10 @@
    sin distinguir mayúsculas o espacios al inicio o al final. Si ya existen seriales
    duplicados, la migración se detendrá sin modificar datos; corrige esos registros antes
    de volver a ejecutarla.
+   Si ya aplicaste las migraciones anteriores, ejecuta únicamente
+   `20261216160000_inventory_bulk_item_condition.sql`, una sola vez. Permite asignar
+   un estado a artículos sin seguimiento individual; el estado seleccionado aplica a
+   toda la cantidad de esa referencia.
 4. Invita a la primera cuenta desde Authentication. No habilites el registro público.
 5. Obtén el UUID de esa cuenta en Authentication y ejecuta, reemplazando el texto
    marcador:

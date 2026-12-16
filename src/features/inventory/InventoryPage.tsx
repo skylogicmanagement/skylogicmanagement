@@ -81,6 +81,7 @@ type ItemDraft = {
   opening_quantity: string
   location_id: string
   track_individually: boolean
+  condition_status: InventoryItem['condition_status']
   serial_number: string
   manufacturer: string
   model: string
@@ -109,6 +110,7 @@ const emptyItemDraft: ItemDraft = {
   opening_quantity: '0',
   location_id: '',
   track_individually: false,
+  condition_status: 'available',
   serial_number: '',
   manufacturer: '',
   model: '',
@@ -186,7 +188,15 @@ const inventoryStatusFilters: InventoryStatusFilter[] = [
 
 function getInventoryStatus(item: InventoryItem): InventoryStatusFilter {
   if (!item.active || item.condition_status === 'disposed') return 'retired'
-  if (!item.is_serialized) return 'available'
+  if (!item.is_serialized) {
+    switch (item.condition_status) {
+      case 'available': return 'available'
+      case 'used': return 'used'
+      case 'installed': return 'installed'
+      case 'repair': return 'maintenance'
+      case 'damaged': return 'damaged'
+    }
+  }
   switch (item.condition_status) {
     case 'available': return 'available'
     case 'used': return 'used'
@@ -522,6 +532,7 @@ export function InventoryPage() {
       opening_quantity: String(item.quantity_on_hand),
       location_id: item.location_id ?? '',
       track_individually: item.is_serialized,
+      condition_status: item.condition_status,
       serial_number: item.serial_number ?? '',
       manufacturer: item.manufacturer ?? '',
       model: item.model ?? '',
@@ -569,6 +580,7 @@ export function InventoryPage() {
         p_supplier_id: itemDraft.supplier_id || null,
         p_unit_value: itemDraft.unit_value === '' ? null : Number(itemDraft.unit_value),
         p_notes: itemDraft.notes.trim() || null,
+        p_condition_status: itemDraft.track_individually ? editingItem.condition_status : itemDraft.condition_status,
       })
       if (updateError) {
         setError(getErrorMessage(updateError))
@@ -599,6 +611,7 @@ export function InventoryPage() {
       p_supplier_id: itemDraft.supplier_id || null,
       p_unit_value: itemDraft.unit_value === '' ? null : Number(itemDraft.unit_value),
       p_notes: itemDraft.notes.trim() || null,
+      p_condition_status: itemDraft.track_individually ? 'available' : itemDraft.condition_status,
     })
     if (createError) {
       setError(getErrorMessage(createError))
@@ -1297,8 +1310,9 @@ export function InventoryPage() {
                   {!editingItem && <>
                     <label>Existencia inicial<input required type="number" min={itemDraft.track_individually ? '1' : '0'} max={itemDraft.track_individually ? '1' : undefined} step={itemDraft.track_individually ? '1' : '0.001'} value={itemDraft.opening_quantity} onChange={(event) => setItemDraft({ ...itemDraft, opening_quantity: event.target.value })} /></label>
                     <label>Ubicación inicial<select required={Number(itemDraft.opening_quantity) > 0} value={itemDraft.location_id} onChange={(event) => setItemDraft({ ...itemDraft, location_id: event.target.value })}><option value="">Sin ubicación</option>{locations.filter((location) => location.active).map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
-                    <label className="inventory-checkbox"><input type="checkbox" checked={itemDraft.track_individually} onChange={(event) => setItemDraft({ ...itemDraft, track_individually: event.target.checked, opening_quantity: event.target.checked ? '1' : itemDraft.opening_quantity })} /><span>Seguimiento individual por pieza (p. ej., bomba o hélice). Desactívalo para controlar consumibles, como tornillos, por cantidad.</span></label>
+                    <label className="inventory-checkbox"><input type="checkbox" checked={itemDraft.track_individually} onChange={(event) => setItemDraft({ ...itemDraft, track_individually: event.target.checked, condition_status: event.target.checked ? 'available' : itemDraft.condition_status, opening_quantity: event.target.checked ? '1' : itemDraft.opening_quantity })} /><span>Seguimiento individual por pieza (p. ej., bomba o hélice). Desactívalo para controlar consumibles, como tornillos, por cantidad.</span></label>
                   </>}
+                  {!itemDraft.track_individually && <label>Estado de toda la existencia<select value={itemDraft.condition_status} onChange={(event) => setItemDraft({ ...itemDraft, condition_status: event.target.value as InventoryItem['condition_status'] })}><option value="available">Disponible</option><option value="used">Usada, reutilizable</option><option value="damaged">Dañada</option><option value="repair">En reparación</option></select><small>Este estado aplica a toda la cantidad de esta referencia.</small></label>}
                   <label className="inventory-form-wide">Observaciones<textarea rows={3} value={itemDraft.notes} onChange={(event) => setItemDraft({ ...itemDraft, notes: event.target.value })} /></label>
                 </div>
                 {error && <p className="form-error" role="alert">{error}</p>}

@@ -653,6 +653,7 @@ export interface Database {
           p_supplier_id: string | null
           p_unit_value: number | null
           p_notes: string | null
+          p_condition_status?: string
         }
         Returns: string
       }
@@ -671,6 +672,7 @@ export interface Database {
           p_supplier_id: string | null
           p_unit_value: number | null
           p_notes: string | null
+          p_condition_status?: string
         }
         Returns: undefined
       }
