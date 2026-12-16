@@ -734,6 +734,15 @@ export interface Database {
         }
         Returns: string
       }
+      is_serial_number_available: {
+        Args: {
+          p_org_id: string
+          p_serial_number: string
+          p_exclude_asset_id: string | null
+          p_exclude_inventory_item_id: string | null
+        }
+        Returns: boolean
+      }
       create_org_membership: {
         Args: {
           p_org_id: string

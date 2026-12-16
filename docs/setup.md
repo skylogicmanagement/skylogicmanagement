@@ -29,6 +29,7 @@
    - `supabase/migrations/20261215120000_inventory_item_tracking_and_editing.sql`
    - `supabase/migrations/20261215230000_inventory_reset.sql`
    - `supabase/migrations/20261216110000_inventory_unit_condition_lifecycle.sql`
+   - `supabase/migrations/20261216150000_global_serial_number_uniqueness.sql`
    La migración de alertas usa `create or replace` y se puede volver a ejecutar para
    actualizar la función si se corrige. Si ya la ejecutaste y las alertas muestran un
    error de columna ambigua, vuelve a ejecutar únicamente
@@ -81,6 +82,12 @@
    `20261216110000_inventory_unit_condition_lifecycle.sql`, una sola vez. Permite
    conservar en la base piezas usadas o dañadas, cambiar su estado y desecharlas
    definitivamente cuando corresponda.
+   Si las migraciones anteriores ya están aplicadas, ejecuta únicamente
+   `20261216150000_global_serial_number_uniqueness.sql`, una sola vez. Impide que un
+   serial se repita entre activos (incluidos drones y baterías) y piezas del inventario,
+   sin distinguir mayúsculas o espacios al inicio o al final. Si ya existen seriales
+   duplicados, la migración se detendrá sin modificar datos; corrige esos registros antes
+   de volver a ejecutarla.
 4. Invita a la primera cuenta desde Authentication. No habilites el registro público.
 5. Obtén el UUID de esa cuenta en Authentication y ejecuta, reemplazando el texto
    marcador:

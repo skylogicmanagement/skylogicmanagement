@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { supabase } from '../../lib/supabase'
+import { checkSerialNumberAvailability, getSerialNumberErrorMessage } from '../../lib/serialNumbers'
 import { DocumentAttachments } from '../documents/DocumentAttachments'
 import { SerialNumberInput } from '../../components/SerialNumberInput'
 import './inventory.css'
@@ -247,6 +248,8 @@ function movementLabel(code: string) {
 }
 
 function getErrorMessage(error: { message: string }) {
+  const serialNumberError = getSerialNumberErrorMessage(error.message)
+  if (serialNumberError !== error.message) return serialNumberError
   if (error.message.includes('Inventory movement exceeds')) return 'La cantidad supera las existencias disponibles en esa ubicación.'
   if (error.message.includes('Transfer exceeds')) return 'No hay suficiente existencia en la ubicación de origen.'
   if (error.message.includes('must be moved or retired before archiving')) return 'Primero registra una salida para dejar la existencia en cero.'
@@ -537,6 +540,20 @@ export function InventoryPage() {
     setSaving(true)
     setError('')
     setNotice('')
+    const serialNumber = itemDraft.serial_number.trim()
+    if (serialNumber) {
+      const serialCheck = await checkSerialNumberAvailability(orgId, serialNumber, {
+        inventoryItemId: editingItem?.id,
+      })
+      if (serialCheck.error || !serialCheck.available) {
+        setError(serialCheck.error
+          ? getSerialNumberErrorMessage(serialCheck.error)
+          : 'Ese número de serie ya está registrado en otro artículo o activo de esta organización.')
+        setSaving(false)
+        return
+      }
+    }
+
     if (editingItem) {
       const { error: updateError } = await supabase.rpc('update_inventory_item', {
         p_org_id: orgId,

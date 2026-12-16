@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase'
 import { AssetHistoryModal } from './AssetHistoryModal'
 import { AssetAssignmentModal, type CurrentAssetAssignment } from './AssetAssignmentModal'
 import { SerialNumberInput } from '../../components/SerialNumberInput'
+import { checkSerialNumberAvailability, getSerialNumberErrorMessage } from '../../lib/serialNumbers'
 
 type AssetType = { code: string; name: string }
 type AssetStatusOption = { code: string; name: string }
@@ -302,6 +303,18 @@ export function AssetsPage({ userId }: { userId: string }) {
     setSaving(true)
     setFormError('')
     setNotice('')
+    const serialNumber = draft.serial_number.trim()
+    if (serialNumber) {
+      const serialCheck = await checkSerialNumberAvailability(orgId, serialNumber)
+      if (serialCheck.error || !serialCheck.available) {
+        setFormError(serialCheck.error
+          ? getSerialNumberErrorMessage(serialCheck.error)
+          : 'Ese número de serie ya está registrado en otro artículo o activo de esta organización.')
+        setSaving(false)
+        return
+      }
+    }
+
     const { error } = await supabase.from('assets').insert({
       org_id: orgId,
       internal_code: draft.internal_code.trim(),
@@ -320,7 +333,7 @@ export function AssetsPage({ userId }: { userId: string }) {
     })
 
     if (error) {
-      setFormError(error.message)
+      setFormError(getSerialNumberErrorMessage(error.message))
       setSaving(false)
       return
     }
@@ -362,6 +375,18 @@ export function AssetsPage({ userId }: { userId: string }) {
     setSaving(true)
     setFormError('')
     setNotice('')
+    const serialNumber = draft.serial_number.trim()
+    if (serialNumber) {
+      const serialCheck = await checkSerialNumberAvailability(orgId, serialNumber, { assetId: editingAsset.id })
+      if (serialCheck.error || !serialCheck.available) {
+        setFormError(serialCheck.error
+          ? getSerialNumberErrorMessage(serialCheck.error)
+          : 'Ese número de serie ya está registrado en otro artículo o activo de esta organización.')
+        setSaving(false)
+        return
+      }
+    }
+
     const { error } = await supabase.rpc('update_asset_profile', {
       p_org_id: orgId,
       p_asset_id: editingAsset.id,
@@ -380,7 +405,7 @@ export function AssetsPage({ userId }: { userId: string }) {
       p_battery_technical_notes: editingAsset.asset_type_code === 'battery' ? draft.battery_technical_notes.trim() || null : null,
     })
     if (error) {
-      setFormError(error.message)
+      setFormError(getSerialNumberErrorMessage(error.message))
       setSaving(false)
       return
     }
