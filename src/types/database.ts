@@ -377,7 +377,7 @@ export interface Database {
           manufacturer: string | null
           model: string | null
           acquired_on: string | null
-          condition_status: 'available' | 'installed' | 'used' | 'damaged' | 'repair'
+          condition_status: 'available' | 'installed' | 'used' | 'damaged' | 'repair' | 'disposed'
           installed_asset_id: string | null
           created_by: string
           created_at: string
@@ -691,6 +691,14 @@ export interface Database {
       purge_inventory: {
         Args: { p_org_id: string }
         Returns: string[]
+      }
+      update_inventory_unit_condition: {
+        Args: { p_org_id: string; p_item_id: string; p_condition: string }
+        Returns: undefined
+      }
+      dispose_inventory_unit: {
+        Args: { p_org_id: string; p_item_id: string; p_reason: string }
+        Returns: string
       }
       record_inventory_movement: {
         Args: {

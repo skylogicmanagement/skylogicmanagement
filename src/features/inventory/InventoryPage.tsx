@@ -41,7 +41,7 @@ type InventoryItem = {
   manufacturer: string | null
   model: string | null
   acquired_on: string | null
-  condition_status: 'available' | 'installed' | 'used' | 'damaged' | 'repair'
+  condition_status: 'available' | 'installed' | 'used' | 'damaged' | 'repair' | 'disposed'
   installed_asset_id: string | null
 }
 
@@ -128,6 +128,7 @@ const movementOptions = [
   { code: 'consumption', label: 'Salida por consumo', direction: 'out' },
   { code: 'repair_sent', label: 'Envío a reparación', direction: 'out' },
   { code: 'write_off', label: 'Baja', direction: 'out' },
+  { code: 'disposal', label: 'Desecho definitivo', direction: 'out' },
   { code: 'transfer', label: 'Traslado entre ubicaciones', direction: 'transfer' },
 ]
 
@@ -150,6 +151,13 @@ const unitStatusLabels: Record<InventoryItem['condition_status'], string> = {
   used: 'Usada',
   damaged: 'Dañada',
   repair: 'En reparación',
+  disposed: 'Desechada',
+}
+
+function isStoredUnitCondition(
+  status: InventoryItem['condition_status'],
+): status is 'available' | 'used' | 'damaged' {
+  return status === 'available' || status === 'used' || status === 'damaged'
 }
 
 function inventoryCodePrefix(name: string) {
@@ -206,6 +214,7 @@ export function InventoryPage() {
   const reduceMotion = useReducedMotion()
   const [orgId, setOrgId] = useState('')
   const [items, setItems] = useState<InventoryItem[]>([])
+  const [allItemNames, setAllItemNames] = useState<Map<string, string>>(new Map())
   const [catalogNames, setCatalogNames] = useState<string[]>([])
   const [existingCodes, setExistingCodes] = useState<string[]>([])
   const [balances, setBalances] = useState<InventoryBalance[]>([])
@@ -224,6 +233,10 @@ export function InventoryPage() {
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null)
   const [movementModalOpen, setMovementModalOpen] = useState(false)
   const [returningItem, setReturningItem] = useState<InventoryItem | null>(null)
+  const [conditionEditingItem, setConditionEditingItem] = useState<InventoryItem | null>(null)
+  const [conditionDraft, setConditionDraft] = useState<'available' | 'used' | 'damaged'>('available')
+  const [disposingItem, setDisposingItem] = useState<InventoryItem | null>(null)
+  const [disposalReason, setDisposalReason] = useState('')
   const [purgeModalOpen, setPurgeModalOpen] = useState(false)
   const [purgeConfirmation, setPurgeConfirmation] = useState('')
   const [savingMinimumId, setSavingMinimumId] = useState('')
@@ -315,7 +328,7 @@ export function InventoryPage() {
         .order('performed_at', { ascending: false })
         .limit(100),
       supabase.from('inventory_items')
-        .select('name, internal_code')
+        .select('id, name, internal_code')
         .eq('org_id', currentOrgId),
     ])
     const firstError = itemsResult.error
@@ -335,6 +348,7 @@ export function InventoryPage() {
     const catalogRows = catalogResult.data ?? []
     setCatalogNames([...new Set(catalogRows.map((item) => item.name))].sort((a, b) => a.localeCompare(b, 'es')))
     setExistingCodes(catalogRows.map((item) => item.internal_code))
+    setAllItemNames(new Map(catalogRows.map((item) => [item.id, `${item.name} · ${item.internal_code}`])))
     setBalances(balancesResult.data ?? [])
     setLocations(locationsResult.data ?? [])
     setSuppliers(suppliersResult.data ?? [])
@@ -366,7 +380,7 @@ export function InventoryPage() {
     return () => { void client.removeChannel(channel) }
   }, [loadData, orgId])
 
-  const itemNames = useMemo(() => new Map(items.map((item) => [item.id, `${item.name} · ${item.internal_code}`])), [items])
+  const itemNames = allItemNames
   const locationNames = useMemo(() => new Map(locations.map((location) => [location.id, location.name])), [locations])
   const supplierNames = useMemo(() => new Map(suppliers.map((supplier) => [supplier.id, supplier.name])), [suppliers])
   const assetNames = useMemo(() => new Map(assets.map((asset) => [asset.id, `${asset.name} · ${asset.internal_code}`])), [assets])
@@ -387,6 +401,13 @@ export function InventoryPage() {
   }, [items, query])
   const selectedItem = items.find((item) => item.id === movementDraft.item_id)
   const selectedMovement = movementOptions.find((option) => option.code === movementDraft.movement_type)
+  const availableMovementOptions = selectedItem?.is_serialized
+    ? selectedItem.condition_status === 'repair'
+      ? movementOptions.filter((option) => option.code === 'repair_return')
+      : ['available', 'used'].includes(selectedItem.condition_status)
+        ? movementOptions.filter((option) => ['installation', 'repair_sent', 'transfer'].includes(option.code))
+        : []
+    : movementOptions.filter((option) => option.code !== 'disposal')
   const selectedItemBalances = balances.filter((balance) => balance.item_id === selectedItem?.id && balance.quantity_on_hand > 0)
   const availableSourceLocations = selectedItemBalances
   const destinationLocations = locations.filter((location) => location.active && location.id !== movementDraft.source_location_id)
@@ -398,7 +419,7 @@ export function InventoryPage() {
   const serializedCount = items.filter((item) => item.is_serialized).length
   const lowStockItems = items.filter((item) => {
     const quantity = Number(item.quantity_on_hand)
-    if (item.is_serialized && item.condition_status !== 'available') return false
+    if (item.is_serialized && !['available', 'used'].includes(item.condition_status)) return false
     return quantity === 0
       || (Number(item.minimum_quantity) > 0 && quantity <= Number(item.minimum_quantity))
   })
@@ -550,6 +571,49 @@ export function InventoryPage() {
     setSaving(false)
   }
 
+  async function saveUnitCondition(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!supabase || !orgId || !conditionEditingItem) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    const { error: conditionError } = await supabase.rpc('update_inventory_unit_condition', {
+      p_org_id: orgId,
+      p_item_id: conditionEditingItem.id,
+      p_condition: conditionDraft,
+    })
+    if (conditionError) {
+      setError(conditionError.message)
+    } else {
+      setConditionEditingItem(null)
+      setNotice(`Estado de ${conditionEditingItem.name} actualizado. La pieza permanece en la base.`)
+      await loadData()
+    }
+    setSaving(false)
+  }
+
+  async function disposeUnit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!supabase || !orgId || !disposingItem) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    const { error: disposalError } = await supabase.rpc('dispose_inventory_unit', {
+      p_org_id: orgId,
+      p_item_id: disposingItem.id,
+      p_reason: disposalReason.trim(),
+    })
+    if (disposalError) {
+      setError(disposalError.message)
+    } else {
+      setDisposingItem(null)
+      setDisposalReason('')
+      setNotice(`${disposingItem.name} fue desechada y retirada del inventario activo. Su historial se conserva.`)
+      await loadData()
+    }
+    setSaving(false)
+  }
+
   async function purgeInventory(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!supabase || !orgId) return
@@ -590,9 +654,13 @@ export function InventoryPage() {
   async function recordMovement(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!supabase || !orgId || !selectedMovement) return
-    if (selectedItem?.is_serialized && selectedItem.condition_status !== 'available'
+    if (!availableMovementOptions.some((option) => option.code === movementDraft.movement_type)) {
+      setError('El estado actual de esta pieza no permite ese movimiento. Cambia su estado o usa la acción correspondiente.')
+      return
+    }
+    if (selectedItem?.is_serialized && !['available', 'used'].includes(selectedItem.condition_status)
       && !(selectedItem.condition_status === 'repair' && movementDraft.movement_type === 'repair_return')) {
-      setError('Esta pieza no está disponible para ese movimiento. Las piezas instaladas deben retirarse desde su ficha.')
+      setError('Esta pieza no está disponible para ese movimiento. Las piezas en drones deben retirarse desde su ficha y las dañadas solo se pueden desechar.')
       return
     }
     setSaving(true)
@@ -742,13 +810,21 @@ export function InventoryPage() {
                     <button className="inventory-item-move" type="button" onClick={() => setAttachmentsItem(item)}><Paperclip size={15} /><span>Adjuntos</span></button>
                     {canManage && <>
                       {item.is_serialized && item.condition_status === 'installed' && <button className="inventory-item-move" type="button" onClick={() => { setError(''); setReturnDraft({ condition: 'available', location_id: '', reason: '' }); setReturningItem(item) }}><ArrowDownLeft size={15} /><span>Retirar de dron</span></button>}
+                      {item.is_serialized && isStoredUnitCondition(item.condition_status) && Number(item.quantity_on_hand) === 1 && <button className="inventory-item-move" type="button" onClick={() => {
+                        const condition = item.condition_status
+                        if (!isStoredUnitCondition(condition)) return
+                        setError('')
+                        setConditionDraft(condition)
+                        setConditionEditingItem(item)
+                      }}><Pencil size={15} /><span>Cambiar estado</span></button>}
+                      {item.is_serialized && item.condition_status === 'damaged' && <button className="inventory-purge-button" type="button" onClick={() => { setError(''); setDisposalReason(''); setDisposingItem(item) }}><Trash2 size={15} /><span>Desechar</span></button>}
                       <MinimumQuantityEditor
                         key={`${item.id}-${item.minimum_quantity}`}
                         value={Number(item.minimum_quantity)}
                         saving={savingMinimumId === item.id}
                         onSave={(value) => updateMinimumQuantity(item, value)}
                       />
-                      <button className="inventory-item-move" type="button" onClick={() => openMovementForm(item.id)} aria-label={`Registrar movimiento de ${item.name}`}><ArrowLeftRight size={16} /><span>Movimiento</span></button>
+                      <button className="inventory-item-move" type="button" onClick={() => openMovementForm(item.id)} aria-label={`Registrar movimiento de ${item.name}`} disabled={item.is_serialized && !['available', 'used', 'repair'].includes(item.condition_status)}><ArrowLeftRight size={16} /><span>Movimiento</span></button>
                       <button className="inventory-item-move" type="button" onClick={() => openItemForm(item)} disabled={saving}><Pencil size={15} /><span>Editar</span></button>
                       <button className="inventory-item-move" type="button" onClick={() => void archiveItem(item)} disabled={saving || Number(item.quantity_on_hand) > 0 || item.condition_status === 'installed'} title={Number(item.quantity_on_hand) > 0 || item.condition_status === 'installed' ? 'Registra primero la salida o el retiro de la pieza.' : 'Archivar y conservar el historial'}><Archive size={15} /><span>Archivar</span></button>
                     </>}
@@ -837,12 +913,41 @@ export function InventoryPage() {
               <div className="inventory-modal-header"><div><span className="eyebrow">SEGUIMIENTO DE PIEZA</span><h2 id="inventory-unit-return-title">Retirar del dron</h2><p>{returningItem.name} · {returningItem.internal_code}</p></div><button className="icon-button" type="button" aria-label="Cerrar" onClick={() => setReturningItem(null)} disabled={saving}><X size={18} /></button></div>
               <form className="inventory-form" onSubmit={returnUnit}>
                 <div className="inventory-form-grid">
-                  <label>Estado al retirar<select value={returnDraft.condition} onChange={(event) => setReturnDraft({ ...returnDraft, condition: event.target.value })}><option value="available">Disponible para volver a usar</option><option value="used">Usada, retirar de servicio</option><option value="damaged">Dañada, retirar de servicio</option></select></label>
+                  <label>Estado al retirar<select value={returnDraft.condition} onChange={(event) => setReturnDraft({ ...returnDraft, condition: event.target.value })}><option value="available">Disponible</option><option value="used">Usada, conservar en base para reutilizar</option><option value="damaged">Dañada, conservar en base y no instalar</option></select></label>
                   <label>Ubicación de almacenamiento<select required value={returnDraft.location_id} onChange={(event) => setReturnDraft({ ...returnDraft, location_id: event.target.value })}><option value="">Selecciona ubicación</option>{locations.filter((location) => location.active).map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
                   <label className="inventory-form-wide">Motivo / observaciones<textarea required rows={3} value={returnDraft.reason} onChange={(event) => setReturnDraft({ ...returnDraft, reason: event.target.value })} /></label>
                 </div>
                 {error && <p className="form-error" role="alert">{error}</p>}
                 <div className="inventory-modal-footer"><button className="secondary-button" type="button" onClick={() => setReturningItem(null)} disabled={saving}>Cancelar</button><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Confirmar retiro'}</button></div>
+              </form>
+            </motion.section>
+          </div>
+        )}
+        {conditionEditingItem && (
+          <div className="inventory-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setConditionEditingItem(null) }}>
+            <motion.section className="inventory-modal inventory-modal-compact" role="dialog" aria-modal="true" aria-labelledby="inventory-unit-condition-title" initial={reduceMotion ? false : { opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98 }}>
+              <div className="inventory-modal-header"><div><span className="eyebrow">PIEZA EN BASE</span><h2 id="inventory-unit-condition-title">Cambiar estado</h2><p>{conditionEditingItem.name} · {conditionEditingItem.internal_code}</p></div><button className="icon-button" type="button" aria-label="Cerrar" onClick={() => setConditionEditingItem(null)} disabled={saving}><X size={18} /></button></div>
+              <form className="inventory-form" onSubmit={saveUnitCondition}>
+                <p className="inventory-purge-warning">Cambiar el estado no retira la pieza de la base ni modifica su existencia. Las piezas usadas se pueden reutilizar; las dañadas no se pueden instalar hasta que se cambie su estado.</p>
+                <label>Estado<select value={conditionDraft} onChange={(event) => {
+                  const value = event.target.value
+                  if (value === 'available' || value === 'used' || value === 'damaged') setConditionDraft(value)
+                }}><option value="available">Disponible</option><option value="used">Usada, conservar para reutilizar</option><option value="damaged">Dañada, no instalar</option></select></label>
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <div className="inventory-modal-footer"><button className="secondary-button" type="button" onClick={() => setConditionEditingItem(null)} disabled={saving}>Cancelar</button><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar estado'}</button></div>
+              </form>
+            </motion.section>
+          </div>
+        )}
+        {disposingItem && (
+          <div className="inventory-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setDisposingItem(null) }}>
+            <motion.section className="inventory-modal inventory-modal-compact" role="dialog" aria-modal="true" aria-labelledby="inventory-unit-disposal-title" initial={reduceMotion ? false : { opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98 }}>
+              <div className="inventory-modal-header"><div><span className="eyebrow">RETIRO DEFINITIVO</span><h2 id="inventory-unit-disposal-title">Desechar pieza dañada</h2><p>{disposingItem.name} · {disposingItem.internal_code}</p></div><button className="icon-button" type="button" aria-label="Cerrar" onClick={() => setDisposingItem(null)} disabled={saving}><X size={18} /></button></div>
+              <form className="inventory-form" onSubmit={disposeUnit}>
+                <p className="inventory-purge-warning">La pieza dejará de aparecer en el inventario activo. Su movimiento y su historial de auditoría se conservarán.</p>
+                <label>Motivo del desecho<textarea required rows={3} value={disposalReason} onChange={(event) => setDisposalReason(event.target.value)} /></label>
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <div className="inventory-modal-footer"><button className="secondary-button" type="button" onClick={() => setDisposingItem(null)} disabled={saving}>Cancelar</button><button className="inventory-purge-button" type="submit" disabled={saving}>{saving ? 'Desechando…' : 'Confirmar desecho'}</button></div>
               </form>
             </motion.section>
           </div>
@@ -866,8 +971,17 @@ export function InventoryPage() {
               <div className="inventory-modal-header"><div><span className="eyebrow">TRAZABILIDAD</span><h2 id="inventory-movement-title">Registrar movimiento</h2></div><button className="icon-button" type="button" aria-label="Cerrar" onClick={() => setMovementModalOpen(false)} disabled={saving}><X size={18} /></button></div>
               <form className="inventory-form" onSubmit={recordMovement}>
                 <div className="inventory-form-grid">
-                  <label className="inventory-form-wide">Artículo<select required value={movementDraft.item_id} onChange={(event) => setMovementDraft({ ...emptyMovementDraft, item_id: event.target.value })}><option value="">Selecciona un artículo</option>{items.map((item) => <option key={item.id} value={item.id}>{item.internal_code} · {item.name} ({formatQuantity(Number(item.quantity_on_hand), item.unit)})</option>)}</select></label>
-                  <label>Tipo de movimiento<select value={movementDraft.movement_type} onChange={(event) => setMovementDraft({ ...movementDraft, movement_type: event.target.value, source_location_id: '', target_location_id: '' })}>{movementOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select></label>
+                  <label className="inventory-form-wide">Artículo<select required value={movementDraft.item_id} onChange={(event) => {
+                    const item = items.find((candidate) => candidate.id === event.target.value)
+                    setMovementDraft({
+                      ...emptyMovementDraft,
+                      item_id: event.target.value,
+                      movement_type: item?.is_serialized
+                        ? item.condition_status === 'repair' ? 'repair_return' : 'installation'
+                        : 'purchase',
+                    })
+                  }}><option value="">Selecciona un artículo</option>{items.filter((item) => !item.is_serialized || ['available', 'used', 'repair'].includes(item.condition_status)).map((item) => <option key={item.id} value={item.id}>{item.internal_code} · {item.name} ({formatQuantity(Number(item.quantity_on_hand), item.unit)}){item.is_serialized ? ` · ${unitStatusLabels[item.condition_status]}` : ''}</option>)}</select></label>
+                  <label>Tipo de movimiento<select value={movementDraft.movement_type} onChange={(event) => setMovementDraft({ ...movementDraft, movement_type: event.target.value, source_location_id: '', target_location_id: '' })}>{availableMovementOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select></label>
                   <label>Cantidad ({selectedItem?.unit ?? 'unidad'})<input required type="number" min="0.001" max={selectedItem?.is_serialized ? '1' : undefined} step={selectedItem?.is_serialized ? '1' : '0.001'} value={movementDraft.quantity} onChange={(event) => setMovementDraft({ ...movementDraft, quantity: event.target.value })} /></label>
                   {selectedMovement?.direction !== 'in' && <label>Ubicación de origen<select required value={movementDraft.source_location_id} onChange={(event) => setMovementDraft({ ...movementDraft, source_location_id: event.target.value, target_location_id: movementDraft.target_location_id === event.target.value ? '' : movementDraft.target_location_id })}><option value="">Selecciona origen</option>{availableSourceLocations.map((balance) => { const location = locations.find((entry) => entry.id === balance.location_id); return <option key={`${balance.item_id}-${balance.location_id ?? 'none'}`} value={balance.location_id ?? '__unassigned__'} disabled={!balance.location_id && selectedMovement?.direction === 'transfer'}>{location ? `${location.name}${location.active ? '' : ' (inactiva)'}` : 'Sin ubicación'} · {formatQuantity(Number(balance.quantity_on_hand), selectedItem?.unit ?? '')}</option> })}</select></label>}
                   {selectedMovement?.direction !== 'out' && <label>Ubicación de destino<select required={selectedMovement?.direction === 'transfer' || Number(movementDraft.quantity) > 0} value={movementDraft.target_location_id} onChange={(event) => setMovementDraft({ ...movementDraft, target_location_id: event.target.value })}><option value="">Selecciona destino</option>{destinationLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>}
