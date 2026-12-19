@@ -240,6 +240,11 @@ function formatQuantity(value: number, unit: string) {
   return `${new Intl.NumberFormat('es-CO', { maximumFractionDigits: 3 }).format(value)} ${unit}`
 }
 
+function usesWholeQuantity(unit: string) {
+  const normalizedUnit = unit.trim().toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return ['unidad', 'unidades', 'pieza', 'piezas', 'articulo', 'articulos', 'item', 'items'].includes(normalizedUnit)
+}
+
 function formatCurrency(value: number | null) {
   if (value === null) return 'Sin valor'
   return new Intl.NumberFormat('es-CO', {
@@ -262,6 +267,7 @@ function getErrorMessage(error: { message: string }) {
   if (serialNumberError !== error.message) return serialNumberError
   if (error.message.includes('Inventory movement exceeds')) return 'La cantidad supera las existencias disponibles en esa ubicación.'
   if (error.message.includes('Transfer exceeds')) return 'No hay suficiente existencia en la ubicación de origen.'
+  if (error.message.includes('Serialized inventory must move one whole item at a time')) return 'Las piezas con seguimiento individual deben moverse de a una unidad completa.'
   if (error.message.includes('must be moved or retired before archiving')) return 'Primero registra una salida para dejar la existencia en cero.'
   if (error.message.includes('not installed on an asset')) return 'La pieza ya no aparece instalada en un dron. Actualiza el inventario e inténtalo de nuevo.'
   if (error.message.includes('opening quantity of one')) return 'Las piezas con seguimiento individual deben registrarse con existencia inicial de una unidad.'
@@ -484,6 +490,8 @@ export function InventoryPage() {
   }, [allInventoryItems, query, statusFilter])
   const selectedItem = items.find((item) => item.id === movementDraft.item_id)
   const selectedMovement = movementOptions.find((option) => option.code === movementDraft.movement_type)
+  const movementRequiresWholeQuantity = Boolean(selectedItem
+    && (selectedItem.is_serialized || usesWholeQuantity(selectedItem.unit)))
   const availableMovementOptions = selectedItem?.is_serialized
     ? selectedItem.condition_status === 'repair'
       ? movementOptions.filter((option) => option.code === 'repair_return')
@@ -1396,7 +1404,7 @@ export function InventoryPage() {
                     })
                   }}><option value="">Selecciona un artículo</option>{items.filter((item) => !item.is_serialized || ['available', 'used', 'repair'].includes(item.condition_status)).map((item) => <option key={item.id} value={item.id}>{item.internal_code} · {item.name} ({formatQuantity(Number(item.quantity_on_hand), item.unit)}){item.is_serialized ? ` · ${unitStatusLabels[item.condition_status]}` : ''}</option>)}</select></label>
                   <label>Tipo de movimiento<select value={movementDraft.movement_type} onChange={(event) => setMovementDraft({ ...movementDraft, movement_type: event.target.value, source_location_id: '', target_location_id: '' })}>{availableMovementOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select></label>
-                  <label>Cantidad ({selectedItem?.unit ?? 'unidad'})<input required type="number" min="0.001" max={selectedItem?.is_serialized ? '1' : undefined} step={selectedItem?.is_serialized ? '1' : '0.001'} value={movementDraft.quantity} onChange={(event) => setMovementDraft({ ...movementDraft, quantity: event.target.value })} /></label>
+                  <label>Cantidad ({selectedItem?.unit ?? 'unidad'})<input required type="number" min={movementRequiresWholeQuantity ? '1' : '0.001'} max={selectedItem?.is_serialized ? '1' : undefined} step={movementRequiresWholeQuantity ? '1' : '0.001'} value={movementDraft.quantity} onChange={(event) => setMovementDraft({ ...movementDraft, quantity: event.target.value })} /></label>
                   {selectedMovement?.direction !== 'in' && <label>Ubicación de origen<select required value={movementDraft.source_location_id} onChange={(event) => setMovementDraft({ ...movementDraft, source_location_id: event.target.value, target_location_id: movementDraft.target_location_id === event.target.value ? '' : movementDraft.target_location_id })}><option value="">Selecciona origen</option>{availableSourceLocations.map((balance) => { const location = locations.find((entry) => entry.id === balance.location_id); return <option key={`${balance.item_id}-${balance.location_id ?? 'none'}`} value={balance.location_id ?? '__unassigned__'} disabled={!balance.location_id && selectedMovement?.direction === 'transfer'}>{location ? `${location.name}${location.active ? '' : ' (inactiva)'}` : 'Sin ubicación'} · {formatQuantity(Number(balance.quantity_on_hand), selectedItem?.unit ?? '')}</option> })}</select></label>}
                   {selectedMovement?.direction !== 'out' && <label>Ubicación de destino<select required={selectedMovement?.direction === 'transfer' || Number(movementDraft.quantity) > 0} value={movementDraft.target_location_id} onChange={(event) => setMovementDraft({ ...movementDraft, target_location_id: event.target.value })}><option value="">Selecciona destino</option>{destinationLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>}
                   {(movementDraft.movement_type === 'installation' || movementDraft.movement_type === 'consumption') && <>
