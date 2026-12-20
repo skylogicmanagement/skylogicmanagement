@@ -50,6 +50,7 @@ type OperationActivityRow = {
   operation_number: number
   status: string
   farm_id: string
+  operator_user_id: string | null
   departure_at: string | null
   returned_at: string | null
   operation_ended_at: string | null
@@ -256,7 +257,7 @@ export function ReportsPage() {
     offset = 0
     while (true) {
       const { data, error: operationError } = await supabase.from('operations')
-        .select('id, operation_number, status, farm_id, departure_at, returned_at, operation_ended_at, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, volume_l_ha, total_liters, mixture, area_ha, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name')
+        .select('id, operation_number, status, farm_id, operator_user_id, departure_at, returned_at, operation_ended_at, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, volume_l_ha, total_liters, mixture, area_ha, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name')
         .eq('org_id', orgId)
         .gte('departure_at', start.toISOString())
         .lt('departure_at', end.toISOString())
@@ -302,6 +303,7 @@ export function ReportsPage() {
     const userIds = [...new Set([
       ...rows.map((row) => row.recorded_by),
       ...maintenanceRows.flatMap((row) => row.technician_user_id ? [row.technician_user_id] : []),
+      ...activityRows.flatMap((row) => row.operator_user_id ? [row.operator_user_id] : []),
     ])]
     const [assetsResult, operationsResult, farmsResult, profilesResult, typesResult] = await Promise.all([
       assetIds.length
@@ -343,7 +345,27 @@ export function ReportsPage() {
     for (const row of rows) {
       legacyFlightMinutes.set(row.operation_id, (legacyFlightMinutes.get(row.operation_id) ?? 0) + Math.round(Number(row.flight_hours) * 60))
     }
-    setFlights(rows.map((row) => {
+    const operationsWithFlightTime = new Set(activityRows
+      .filter((row) => row.flight_time_minutes !== null && row.drone_asset_id)
+      .map((row) => row.id))
+    const operationFlightRows: FlightReportRow[] = activityRows.flatMap((row) => {
+      if (row.flight_time_minutes === null || !row.drone_asset_id || !row.departure_at) return []
+      return [{
+        id: `operation-${row.id}`,
+        drone_asset_id: row.drone_asset_id,
+        operation_id: row.id,
+        farm_id: row.farm_id,
+        logged_at: row.departure_at,
+        flight_hours: row.flight_time_minutes / 60,
+        recorded_by: row.operator_user_id ?? '',
+        notes: null,
+      }]
+    })
+    const flightRows = [
+      ...rows.filter((row) => !operationsWithFlightTime.has(row.operation_id)),
+      ...operationFlightRows,
+    ]
+    setFlights(flightRows.map((row) => {
       const drone = assets.get(row.drone_asset_id)
       return {
         ...row,
@@ -351,7 +373,7 @@ export function ReportsPage() {
         drone_code: drone?.internal_code ?? '',
         operation_number: operations.get(row.operation_id) ?? null,
         farm_name: farms.get(row.farm_id) ?? 'Finca',
-        recorded_by_name: profiles.get(row.recorded_by) ?? 'Usuario',
+        recorded_by_name: profiles.get(row.recorded_by) ?? (row.recorded_by ? 'Usuario' : 'Operación registrada'),
       }
     }))
     setMaintenanceRecords(maintenanceRows.map((row) => {
