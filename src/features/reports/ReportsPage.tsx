@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Activity, AlertTriangle, CalendarDays, Download, RefreshCw } from 'lucide-react'
+import { Activity, AlertTriangle, CalendarDays, Download, Droplets, Gauge, MapPin, Mountain, Plane, RefreshCw, Sprout, Thermometer, Timer, UsersRound, Wind } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { supabase } from '../../lib/supabase'
 import './reports.css'
@@ -45,7 +45,43 @@ type ReportMaintenance = MaintenanceReportRow & {
   technician_name: string
 }
 
-type ReportType = 'flights' | 'maintenance'
+type OperationActivityRow = {
+  id: string
+  operation_number: number
+  status: string
+  farm_id: string
+  departure_at: string | null
+  returned_at: string | null
+  operation_ended_at: string | null
+  drone_asset_id: string | null
+  pilot_id: string | null
+  takeoff_count: number | null
+  flight_time_minutes: number | null
+  volume_l_ha: number | null
+  total_liters: number | null
+  mixture: string | null
+  area_ha: number | null
+  temperature_c: number | null
+  relative_humidity: number | null
+  kp: number | null
+  speed_ms: number | null
+  average_altitude_m: number | null
+  supervisor_name: string | null
+  equipper_name: string | null
+}
+
+type ReportActivity = OperationActivityRow & {
+  departure_at: string
+  farm_name: string
+  drone_names: string[]
+  pilot_ids: string[]
+  pilot_names: string[]
+  flight_minutes: number
+  operation_duration_minutes: number | null
+  is_fumigation: boolean
+}
+
+type ReportType = 'flights' | 'maintenance' | 'operations'
 
 function dateKey(date: Date) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -66,6 +102,25 @@ function shiftDateKey(value: string, days: number) {
 
 function formatHours(value: number) {
   return new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
+}
+
+function formatNumber(value: number, maximumFractionDigits = 1) {
+  return new Intl.NumberFormat('es-CO', { maximumFractionDigits }).format(value)
+}
+
+function formatMinutes(value: number) {
+  return `${Math.floor(value / 60)} h ${value % 60} min`
+}
+
+function elapsedMinutes(start: string | null, end: string | null) {
+  if (!start || !end) return null
+  const minutes = Math.floor((Date.parse(end) - Date.parse(start)) / 60_000)
+  return Number.isFinite(minutes) && minutes >= 0 ? minutes : null
+}
+
+function average(values: Array<number | null>) {
+  const present = values.filter((value): value is number => value !== null && Number.isFinite(value))
+  return present.length ? present.reduce((sum, value) => sum + value, 0) / present.length : null
 }
 
 function formatDate(value: string) {
@@ -98,10 +153,13 @@ export function ReportsPage() {
   const [error, setError] = useState('')
   const [flights, setFlights] = useState<ReportFlight[]>([])
   const [maintenanceRecords, setMaintenanceRecords] = useState<ReportMaintenance[]>([])
+  const [activityOperations, setActivityOperations] = useState<ReportActivity[]>([])
   const [todayDate] = useState(() => dateKey(new Date()))
   const [startDate, setStartDate] = useState(() => shiftDateKey(todayDate, -29))
   const [endDate, setEndDate] = useState(todayDate)
   const [selectedDrone, setSelectedDrone] = useState('')
+  const [selectedFarm, setSelectedFarm] = useState('')
+  const [selectedPilot, setSelectedPilot] = useState('')
   const [reportType, setReportType] = useState<ReportType>('flights')
   const [maintenanceStatus, setMaintenanceStatus] = useState('')
 
@@ -194,17 +252,60 @@ export function ReportsPage() {
       offset += 1000
     }
 
+    const activityRows: OperationActivityRow[] = []
+    offset = 0
+    while (true) {
+      const { data, error: operationError } = await supabase.from('operations')
+        .select('id, operation_number, status, farm_id, departure_at, returned_at, operation_ended_at, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, volume_l_ha, total_liters, mixture, area_ha, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name')
+        .eq('org_id', orgId)
+        .gte('departure_at', start.toISOString())
+        .lt('departure_at', end.toISOString())
+        .order('departure_at', { ascending: false })
+        .range(offset, offset + 999)
+      if (operationError) {
+        setError(operationError.message)
+        setLoading(false)
+        return
+      }
+      activityRows.push(...(data ?? []))
+      if (!data || data.length < 1000) break
+      offset += 1000
+    }
+
     const droneIds = [...new Set(rows.map((row) => row.drone_asset_id))]
-    const assetIds = [...new Set([...droneIds, ...maintenanceRows.map((row) => row.asset_id)])]
-    const operationIds = [...new Set(rows.map((row) => row.operation_id))]
-    const farmIds = [...new Set(rows.map((row) => row.farm_id))]
+    const operationIds = [...new Set([
+      ...rows.map((row) => row.operation_id),
+      ...activityRows.map((row) => row.id),
+    ])]
+    const operationAssetsResult = operationIds.length
+      ? await supabase.from('operation_assets')
+        .select('operation_id, asset_id, pilot_id')
+        .eq('org_id', orgId)
+        .in('operation_id', operationIds)
+      : { data: [], error: null }
+    if (operationAssetsResult.error) {
+      setError(operationAssetsResult.error.message)
+      setLoading(false)
+      return
+    }
+    const operationAssetRows = operationAssetsResult.data ?? []
+    const operationAssetIds = [...new Set([
+      ...activityRows.map((row) => row.drone_asset_id).filter((id): id is string => Boolean(id)),
+      ...operationAssetRows.map((row) => row.asset_id),
+    ])]
+    const operationPilotIds = [...new Set([
+      ...activityRows.map((row) => row.pilot_id).filter((id): id is string => Boolean(id)),
+      ...operationAssetRows.map((row) => row.pilot_id).filter((id): id is string => Boolean(id)),
+    ])]
+    const assetIds = [...new Set([...droneIds, ...maintenanceRows.map((row) => row.asset_id), ...operationAssetIds])]
+    const farmIds = [...new Set([...rows.map((row) => row.farm_id), ...activityRows.map((row) => row.farm_id)])]
     const userIds = [...new Set([
       ...rows.map((row) => row.recorded_by),
       ...maintenanceRows.flatMap((row) => row.technician_user_id ? [row.technician_user_id] : []),
     ])]
     const [assetsResult, operationsResult, farmsResult, profilesResult, typesResult] = await Promise.all([
       assetIds.length
-        ? supabase.from('assets').select('id, name, internal_code').eq('org_id', orgId).in('id', assetIds)
+        ? supabase.from('assets').select('id, name, internal_code, asset_type_code').eq('org_id', orgId).in('id', assetIds)
         : Promise.resolve({ data: [], error: null }),
       operationIds.length
         ? supabase.from('operations').select('id, operation_number').eq('org_id', orgId).in('id', operationIds)
@@ -217,7 +318,10 @@ export function ReportsPage() {
         : Promise.resolve({ data: [], error: null }),
       supabase.from('maintenance_types').select('code, name').eq('org_id', orgId),
     ])
-    const lookupError = assetsResult.error ?? operationsResult.error ?? farmsResult.error ?? profilesResult.error ?? typesResult.error
+    const pilotsResult = operationPilotIds.length
+      ? await supabase.from('pilots').select('id, full_name').eq('org_id', orgId).in('id', operationPilotIds)
+      : { data: [], error: null }
+    const lookupError = assetsResult.error ?? operationsResult.error ?? farmsResult.error ?? profilesResult.error ?? typesResult.error ?? pilotsResult.error
     if (lookupError) {
       setError(lookupError.message)
       setLoading(false)
@@ -228,6 +332,17 @@ export function ReportsPage() {
     const farms = new Map((farmsResult.data ?? []).map((row) => [row.id, row.name]))
     const profiles = new Map((profilesResult.data ?? []).map((row) => [row.user_id, row.display_name]))
     const maintenanceTypes = new Map((typesResult.data ?? []).map((row) => [row.code, row.name]))
+    const pilots = new Map((pilotsResult.data ?? []).map((row) => [row.id, row.full_name]))
+    const operationAssets = new Map<string, typeof operationAssetRows>()
+    for (const asset of operationAssetRows) {
+      const current = operationAssets.get(asset.operation_id) ?? []
+      current.push(asset)
+      operationAssets.set(asset.operation_id, current)
+    }
+    const legacyFlightMinutes = new Map<string, number>()
+    for (const row of rows) {
+      legacyFlightMinutes.set(row.operation_id, (legacyFlightMinutes.get(row.operation_id) ?? 0) + Math.round(Number(row.flight_hours) * 60))
+    }
     setFlights(rows.map((row) => {
       const drone = assets.get(row.drone_asset_id)
       return {
@@ -251,6 +366,31 @@ export function ReportsPage() {
           : row.external_technician ?? row.external_company ?? 'Sin asignar',
       }
     }))
+    setActivityOperations(activityRows.flatMap((row): ReportActivity[] => {
+      if (!row.departure_at) return []
+      const relatedAssets = operationAssets.get(row.id) ?? []
+      const droneAssetIds = [...new Set([
+        ...(row.drone_asset_id ? [row.drone_asset_id] : []),
+        ...relatedAssets
+          .filter((asset) => assets.get(asset.asset_id)?.asset_type_code === 'drone')
+          .map(({ asset_id }) => asset_id),
+      ])]
+      const pilotIds = [...new Set([
+        ...(row.pilot_id ? [row.pilot_id] : []),
+        ...relatedAssets.map(({ pilot_id }) => pilot_id).filter((id): id is string => Boolean(id)),
+      ])]
+      return [{
+        ...row,
+        departure_at: row.departure_at,
+        farm_name: farms.get(row.farm_id) ?? 'Finca',
+        drone_names: droneAssetIds.map((id) => assets.get(id)?.name ?? 'Dron'),
+        pilot_ids: pilotIds,
+        pilot_names: pilotIds.map((id) => pilots.get(id) ?? 'Piloto'),
+        flight_minutes: row.flight_time_minutes ?? legacyFlightMinutes.get(row.id) ?? 0,
+        operation_duration_minutes: elapsedMinutes(row.departure_at, row.operation_ended_at ?? row.returned_at),
+        is_fumigation: droneAssetIds.length > 0 && row.status !== 'cancelled',
+      }]
+    }))
     setLoading(false)
   }, [canRead, endDate, orgId, startDate])
 
@@ -265,6 +405,83 @@ export function ReportsPage() {
   const filteredMaintenance = useMemo(() => maintenanceRecords.filter((record) =>
     !maintenanceStatus || record.status === maintenanceStatus,
   ), [maintenanceRecords, maintenanceStatus])
+  const filteredActivityOperations = useMemo(() => activityOperations.filter((operation) =>
+    (!selectedFarm || operation.farm_id === selectedFarm)
+      && (!selectedPilot || operation.pilot_ids.includes(selectedPilot)),
+  ), [activityOperations, selectedFarm, selectedPilot])
+  const fumigations = filteredActivityOperations.filter((operation) => operation.is_fumigation)
+  const activityTotals = useMemo(() => {
+    const area = fumigations.reduce((sum, operation) => sum + Number(operation.area_ha ?? 0), 0)
+    const liters = fumigations.reduce((sum, operation) => sum + Number(operation.total_liters ?? 0), 0)
+    const flightMinutes = fumigations.reduce((sum, operation) => sum + operation.flight_minutes, 0)
+    const operationMinutes = fumigations.reduce((sum, operation) => sum + Number(operation.operation_duration_minutes ?? 0), 0)
+    const takeoffs = fumigations.reduce((sum, operation) => sum + Number(operation.takeoff_count ?? 0), 0)
+    const pilotIds = new Set(fumigations.flatMap((operation) => operation.pilot_ids))
+    const farmIds = new Set(fumigations.map((operation) => operation.farm_id))
+    return {
+      area,
+      liters,
+      flightMinutes,
+      operationMinutes,
+      takeoffs,
+      pilotCount: pilotIds.size,
+      farmCount: farmIds.size,
+      volumePerHectare: average(fumigations.map((operation) => operation.volume_l_ha)),
+      temperature: average(fumigations.map((operation) => operation.temperature_c)),
+      humidity: average(fumigations.map((operation) => operation.relative_humidity)),
+      speed: average(fumigations.map((operation) => operation.speed_ms)),
+      altitude: average(fumigations.map((operation) => operation.average_altitude_m)),
+      kp: average(fumigations.map((operation) => operation.kp)),
+    }
+  }, [fumigations])
+  const activityRankings = useMemo(() => {
+    const farms = new Map<string, { name: string; operations: number; area: number; liters: number; pilots: Set<string> }>()
+    const pilots = new Map<string, { name: string; operations: number; area: number; farms: Set<string> }>()
+    for (const operation of fumigations) {
+      const farm = farms.get(operation.farm_id) ?? {
+        name: operation.farm_name,
+        operations: 0,
+        area: 0,
+        liters: 0,
+        pilots: new Set<string>(),
+      }
+      farm.operations += 1
+      farm.area += Number(operation.area_ha ?? 0)
+      farm.liters += Number(operation.total_liters ?? 0)
+      operation.pilot_ids.forEach((id) => farm.pilots.add(id))
+      farms.set(operation.farm_id, farm)
+
+      for (const [index, id] of operation.pilot_ids.entries()) {
+        const pilot = pilots.get(id) ?? {
+          name: operation.pilot_names[index] ?? 'Piloto',
+          operations: 0,
+          area: 0,
+          farms: new Set<string>(),
+        }
+        pilot.operations += 1
+        pilot.area += Number(operation.area_ha ?? 0)
+        pilot.farms.add(operation.farm_id)
+        pilots.set(id, pilot)
+      }
+    }
+    return {
+      farms: [...farms.entries()]
+        .map(([id, value]) => ({ id, ...value }))
+        .sort((a, b) => b.operations - a.operations || b.area - a.area)
+        .slice(0, 5),
+      pilots: [...pilots.entries()]
+        .map(([id, value]) => ({ id, ...value }))
+        .sort((a, b) => b.farms.size - a.farms.size || b.operations - a.operations)
+        .slice(0, 5),
+    }
+  }, [fumigations])
+  const activityFarmOptions = [...new Map(activityOperations.map((operation) => [
+    operation.farm_id,
+    operation.farm_name,
+  ])).entries()].map(([id, name]) => ({ id, name }))
+  const activityPilotOptions = [...new Map(activityOperations.flatMap((operation) =>
+    operation.pilot_ids.map((id, index) => [id, operation.pilot_names[index]] as const),
+  )).entries()].map(([id, name]) => ({ id, name }))
   const totalHours = filteredFlights.reduce((sum, flight) => sum + Number(flight.flight_hours), 0)
   const maintenanceCost = filteredMaintenance.reduce((sum, record) => sum + Number(record.cost ?? 0), 0)
   const openMaintenanceCount = filteredMaintenance.filter((record) => record.status === 'open' || record.status === 'in_progress').length
@@ -278,6 +495,32 @@ export function ReportsPage() {
   }])).values()]
 
   function exportCsv() {
+    if (reportType === 'operations') {
+      const headers = ['Fecha', 'Operación', 'Duración (min)', 'Finca', 'Drones', 'Pilotos', 'Despegues', 'Tiempo de vuelo (min)', 'Área (ha)', 'Volumen (L/ha)', 'Litros totales', 'Mezcla', 'Temperatura (°C)', 'Humedad (%)', 'KP', 'Velocidad (m/s)', 'Altura promedio (m)', 'Supervisor', 'Equipador']
+      const lines = filteredActivityOperations.map((operation) => [
+        formatDate(operation.departure_at),
+        `Operación #${operation.operation_number}`,
+        operation.operation_duration_minutes,
+        operation.farm_name,
+        operation.drone_names.join(', '),
+        operation.pilot_names.join(', '),
+        operation.takeoff_count,
+        operation.flight_minutes,
+        operation.area_ha,
+        operation.volume_l_ha,
+        operation.total_liters,
+        operation.mixture,
+        operation.temperature_c,
+        operation.relative_humidity,
+        operation.kp,
+        operation.speed_ms,
+        operation.average_altitude_m,
+        operation.supervisor_name,
+        operation.equipper_name,
+      ])
+      downloadCsv(headers, lines, `sky-logic-fumigaciones-${startDate}-${endDate}.csv`)
+      return
+    }
     if (reportType === 'maintenance') {
       const headers = ['Fecha', 'Activo', 'Código', 'Tipo', 'Estado', 'Técnico', 'Empresa', 'Costo COP', 'Diagnóstico', 'Resultado']
       const lines = filteredMaintenance.map((record) => [
@@ -319,6 +562,21 @@ export function ReportsPage() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
+  const reportTitle = reportType === 'flights'
+    ? 'Horas de vuelo'
+    : reportType === 'maintenance' ? 'Mantenimientos' : 'Actividad de fumigación'
+  const reportDescription = reportType === 'flights'
+    ? 'Consulta por periodo, dron y finca; exporta el detalle para informes.'
+    : reportType === 'maintenance'
+      ? 'Consulta intervenciones, estado, costo y técnico responsable por periodo.'
+      : 'Compara pilotos, fincas atendidas, área, consumo y condiciones de aplicación.'
+  const reportRecordCount = reportType === 'flights'
+    ? filteredFlights.length
+    : reportType === 'maintenance' ? filteredMaintenance.length : filteredActivityOperations.length
+  const reportHasRecords = reportType === 'flights'
+    ? filteredFlights.length > 0
+    : reportType === 'maintenance' ? filteredMaintenance.length > 0 : filteredActivityOperations.length > 0
+
   if (permissionChecked && !canRead && !error) {
     return <section className="reports-page"><div className="reports-message"><AlertTriangle size={20} /><strong>Acceso restringido</strong><span>Tu rol no tiene el permiso Consultar reportes.</span></div></section>
   }
@@ -328,21 +586,27 @@ export function ReportsPage() {
       <div className="reports-tabs" role="tablist" aria-label="Tipo de reporte">
         <button type="button" role="tab" aria-selected={reportType === 'flights'} className={reportType === 'flights' ? 'is-selected' : ''} onClick={() => setReportType('flights')}>Horas de vuelo</button>
         <button type="button" role="tab" aria-selected={reportType === 'maintenance'} className={reportType === 'maintenance' ? 'is-selected' : ''} onClick={() => setReportType('maintenance')}>Mantenimientos</button>
+        <button type="button" role="tab" aria-selected={reportType === 'operations'} className={reportType === 'operations' ? 'is-selected' : ''} onClick={() => setReportType('operations')}>Fumigaciones</button>
       </div>
       <header className="reports-toolbar">
-        <div><strong>{reportType === 'flights' ? 'Horas de vuelo' : 'Mantenimientos'}</strong><span>{reportType === 'flights' ? 'Consulta por periodo, dron y finca; exporta el detalle para informes.' : 'Consulta intervenciones, estado, costo y técnico responsable por periodo.'}</span></div>
+        <div><strong>{reportTitle}</strong><span>{reportDescription}</span></div>
         <div className="reports-controls">
           <label><CalendarDays size={15} /><span>Desde</span><input aria-label="Fecha inicial" type="date" value={startDate} max={endDate} onChange={(event) => setStartDate(event.target.value)} /></label>
           <label><CalendarDays size={15} /><span>Hasta</span><input aria-label="Fecha final" type="date" value={endDate} min={startDate} max={todayDate} onChange={(event) => setEndDate(event.target.value)} /></label>
           {reportType === 'flights' ? (
             <select aria-label="Filtrar por dron" value={selectedDrone} onChange={(event) => setSelectedDrone(event.target.value)}><option value="">Todos los drones</option>{droneOptions.map((drone) => <option key={drone.id} value={drone.id}>{drone.name} · {drone.code}</option>)}</select>
-          ) : (
+          ) : reportType === 'maintenance' ? (
             <select aria-label="Filtrar por estado de mantenimiento" value={maintenanceStatus} onChange={(event) => setMaintenanceStatus(event.target.value)}>
               <option value="">Todos los estados</option><option value="open">Abierto</option><option value="in_progress">En progreso</option><option value="completed">Finalizado</option><option value="cancelled">Cancelado</option>
             </select>
+          ) : (
+            <>
+              <select aria-label="Filtrar por finca" value={selectedFarm} onChange={(event) => setSelectedFarm(event.target.value)}><option value="">Todas las fincas</option>{activityFarmOptions.map((farm) => <option key={farm.id} value={farm.id}>{farm.name}</option>)}</select>
+              <select aria-label="Filtrar por piloto" value={selectedPilot} onChange={(event) => setSelectedPilot(event.target.value)}><option value="">Todos los pilotos</option>{activityPilotOptions.map((pilot) => <option key={pilot.id} value={pilot.id}>{pilot.name}</option>)}</select>
+            </>
           )}
           <button className="icon-button" type="button" aria-label="Actualizar reporte" onClick={() => void loadReport()} disabled={loading}><RefreshCw size={17} /></button>
-          <button className="primary-button" type="button" onClick={exportCsv} disabled={loading || (reportType === 'flights' ? filteredFlights.length === 0 : filteredMaintenance.length === 0)}><Download size={15} /> Exportar CSV</button>
+          <button className="primary-button" type="button" onClick={exportCsv} disabled={loading || !reportHasRecords}><Download size={15} /> Exportar CSV</button>
         </div>
       </header>
       {error && <div className="inline-error" role="alert"><AlertTriangle size={16} />{error}</div>}
@@ -352,16 +616,83 @@ export function ReportsPage() {
           <article><span><CalendarDays size={17} /></span><div><strong>{loading ? '…' : filteredFlights.length}</strong><small>Registros de vuelo</small></div></article>
           <article><span><Activity size={17} /></span><div><strong>{loading ? '…' : dronesUsed}</strong><small>Drones utilizados</small></div></article>
           <article><span><Activity size={17} /></span><div><strong>{loading ? '…' : farmsVisited}</strong><small>Fincas atendidas</small></div></article>
-        </> : <>
+        </> : reportType === 'maintenance' ? <>
           <article><span><Activity size={17} /></span><div><strong>{loading ? '…' : filteredMaintenance.length}</strong><small>Intervenciones</small></div></article>
           <article><span><CalendarDays size={17} /></span><div><strong>{loading ? '…' : openMaintenanceCount}</strong><small>Abiertas o en progreso</small></div></article>
           <article><span><Activity size={17} /></span><div><strong>{loading ? '…' : completedMaintenanceCount}</strong><small>Finalizadas</small></div></article>
           <article><span><Activity size={17} /></span><div><strong>{loading ? '…' : formatCurrency(maintenanceCost)}</strong><small>Costo registrado</small></div></article>
+        </> : <>
+          <article><span><Sprout size={17} /></span><div><strong>{loading ? '…' : fumigations.length}</strong><small>Fumigaciones</small></div></article>
+          <article><span><MapPin size={17} /></span><div><strong>{loading ? '…' : activityTotals.farmCount}</strong><small>Fincas atendidas</small></div></article>
+          <article><span><UsersRound size={17} /></span><div><strong>{loading ? '…' : activityTotals.pilotCount}</strong><small>Pilotos participantes</small></div></article>
+          <article><span><Sprout size={17} /></span><div><strong>{loading ? '…' : `${formatNumber(activityTotals.area)} ha`}</strong><small>Área aplicada</small></div></article>
+          <article><span><Droplets size={17} /></span><div><strong>{loading ? '…' : `${formatNumber(activityTotals.liters)} L`}</strong><small>Litros utilizados</small></div></article>
+          <article><span><Timer size={17} /></span><div><strong>{loading ? '…' : formatMinutes(activityTotals.flightMinutes)}</strong><small>Tiempo total de vuelo</small></div></article>
+          <article><span><Timer size={17} /></span><div><strong>{loading ? '…' : formatMinutes(activityTotals.operationMinutes)}</strong><small>Tiempo total de operación</small></div></article>
+          <article><span><Plane size={17} /></span><div><strong>{loading ? '…' : activityTotals.takeoffs}</strong><small>Despegues</small></div></article>
+          <article><span><Gauge size={17} /></span><div><strong>{loading ? '…' : activityTotals.volumePerHectare === null ? '—' : `${formatNumber(activityTotals.volumePerHectare, 2)} L/ha`}</strong><small>Dosis promedio</small></div></article>
+          <article><span><Thermometer size={17} /></span><div><strong>{loading ? '…' : activityTotals.temperature === null ? '—' : `${formatNumber(activityTotals.temperature)} °C`}</strong><small>Temperatura promedio</small></div></article>
+          <article><span><Droplets size={17} /></span><div><strong>{loading ? '…' : activityTotals.humidity === null ? '—' : `${formatNumber(activityTotals.humidity)}%`}</strong><small>Humedad promedio</small></div></article>
+          <article><span><Wind size={17} /></span><div><strong>{loading ? '…' : activityTotals.speed === null ? '—' : `${formatNumber(activityTotals.speed, 2)} m/s`}</strong><small>Velocidad promedio</small></div></article>
+          <article><span><Mountain size={17} /></span><div><strong>{loading ? '…' : activityTotals.altitude === null ? '—' : `${formatNumber(activityTotals.altitude)} m`}</strong><small>Altura promedio</small></div></article>
+          <article><span><Activity size={17} /></span><div><strong>{loading ? '…' : activityTotals.kp === null ? '—' : formatNumber(activityTotals.kp, 2)}</strong><small>KP promedio</small></div></article>
         </>}
       </div>
+      {reportType === 'operations' && (
+        <div className="reports-insights-grid">
+          <RankingBars
+            title="Pilotos con mayor cobertura"
+            description="Ordenados por cantidad de fincas fumigadas; muestra también operaciones y área."
+            emptyLabel="No hay pilotos con fumigaciones en este periodo."
+            measure="fincas"
+            entries={activityRankings.pilots.map((pilot) => ({
+              id: pilot.id,
+              name: pilot.name,
+              value: pilot.farms.size,
+              detail: `${pilot.operations} fumigaciones · ${formatNumber(pilot.area)} ha`,
+            }))}
+          />
+          <RankingBars
+            title="Fincas con más fumigaciones"
+            description="Ranking por operaciones con dron, incluyendo área, litros y pilotos."
+            emptyLabel="No hay fincas fumigadas en este periodo."
+            measure="fumigaciones"
+            entries={activityRankings.farms.map((farm) => ({
+              id: farm.id,
+              name: farm.name,
+              value: farm.operations,
+              detail: `${formatNumber(farm.area)} ha · ${formatNumber(farm.liters)} L · ${farm.pilots.size} pilotos`,
+            }))}
+          />
+        </div>
+      )}
       <section className="reports-table-section">
-        <header><div><h2>{reportType === 'flights' ? 'Detalle de vuelos' : 'Detalle de mantenimientos'}</h2><p>{startDate} — {endDate}</p></div><span>{reportType === 'flights' ? filteredFlights.length : filteredMaintenance.length} registros</span></header>
-        {loading ? <div className="reports-message">Cargando reporte…</div> : reportType === 'flights' ? filteredFlights.length === 0 ? (
+        <header><div><h2>Detalle de {reportType === 'flights' ? 'vuelos' : reportType === 'maintenance' ? 'mantenimientos' : 'operaciones'}</h2><p>{startDate} — {endDate}</p></div><span>{reportRecordCount} registros</span></header>
+        {loading ? <div className="reports-message">Cargando reporte…</div> : reportType === 'operations' ? filteredActivityOperations.length === 0 ? (
+          <div className="reports-message"><Activity size={20} /><strong>Sin operaciones en este periodo</strong><span>Prueba con otras fechas o cambia los filtros de finca y piloto.</span></div>
+        ) : (
+          <div className="reports-table-wrap">
+            <table className="reports-table">
+              <thead><tr><th>Fecha</th><th>Operación</th><th>Duración</th><th>Finca</th><th>Pilotos</th><th>Drones</th><th>Despegues</th><th>Vuelo</th><th>Área</th><th>Litros</th><th>Volumen</th><th>Mezcla</th></tr></thead>
+              <tbody>{filteredActivityOperations.map((operation) => (
+                <tr key={operation.id}>
+                  <td>{formatDate(operation.departure_at)}</td>
+                  <td>#{operation.operation_number}</td>
+                  <td>{operation.operation_duration_minutes === null ? '—' : formatMinutes(operation.operation_duration_minutes)}</td>
+                  <td>{operation.farm_name}</td>
+                  <td>{operation.pilot_names.join(', ') || '—'}</td>
+                  <td>{operation.drone_names.join(', ') || '—'}</td>
+                  <td>{operation.takeoff_count ?? '—'}</td>
+                  <td>{operation.flight_minutes ? formatMinutes(operation.flight_minutes) : '—'}</td>
+                  <td>{operation.area_ha === null ? '—' : `${formatNumber(operation.area_ha)} ha`}</td>
+                  <td>{operation.total_liters === null ? '—' : `${formatNumber(operation.total_liters)} L`}</td>
+                  <td>{operation.volume_l_ha === null ? '—' : `${formatNumber(operation.volume_l_ha, 2)} L/ha`}</td>
+                  <td>{operation.mixture || '—'}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : reportType === 'flights' ? filteredFlights.length === 0 ? (
           <div className="reports-message"><Activity size={20} /><strong>Sin vuelos en este periodo</strong><span>Prueba con otras fechas o verifica los registros de vuelos.</span></div>
         ) : (
           <div className="reports-table-wrap">
@@ -399,5 +730,42 @@ export function ReportsPage() {
         </div>}
       </section>
     </motion.section>
+  )
+}
+
+function RankingBars({
+  title,
+  description,
+  emptyLabel,
+  measure,
+  entries,
+}: {
+  title: string
+  description: string
+  emptyLabel: string
+  measure: string
+  entries: Array<{ id: string; name: string; value: number; detail: string }>
+}) {
+  const maximum = Math.max(0, ...entries.map((entry) => entry.value))
+  return (
+    <section className="reports-ranking">
+      <header><div><h2>{title}</h2><p>{description}</p></div></header>
+      {entries.length === 0 ? <div className="reports-message">{emptyLabel}</div> : (
+        <ol>
+          {entries.map((entry) => (
+            <li key={entry.id}>
+              <div className="reports-ranking-label">
+                <strong>{entry.name}</strong>
+                <span>{entry.value} {measure}</span>
+              </div>
+              <div className="reports-ranking-track" role="img" aria-label={`${entry.name}: ${entry.value} ${measure}`}>
+                <span style={{ width: `${maximum > 0 ? (entry.value / maximum) * 100 : 0}%` }} />
+              </div>
+              <small>{entry.detail}</small>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   )
 }

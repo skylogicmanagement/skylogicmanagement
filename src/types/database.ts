@@ -42,6 +42,22 @@ type OperationRow = {
   received_by_user_id: string | null
   departure_at: string | null
   returned_at: string | null
+  operation_ended_at: string | null
+  drone_asset_id: string | null
+  pilot_id: string | null
+  takeoff_count: number | null
+  flight_time_minutes: number | null
+  volume_l_ha: number | null
+  total_liters: number | null
+  mixture: string | null
+  area_ha: number | null
+  temperature_c: number | null
+  relative_humidity: number | null
+  kp: number | null
+  speed_ms: number | null
+  average_altitude_m: number | null
+  supervisor_name: string | null
+  equipper_name: string | null
   notes: string | null
   created_by: string
   created_at: string
@@ -511,6 +527,30 @@ export interface Database {
           p_departure_at?: string
           p_notes?: string | null
           p_pilot_assignments?: Array<{ asset_id: string; pilot_id: string }>
+        }
+        Returns: string
+      }
+      create_operation_log: {
+        Args: {
+          p_org_id: string
+          p_farm_id: string
+          p_drone_asset_id: string
+          p_pilot_id: string
+          p_started_at: string
+          p_ended_at: string
+          p_takeoff_count?: number | null
+          p_flight_time_minutes?: number | null
+          p_volume_l_ha?: number | null
+          p_total_liters?: number | null
+          p_mixture?: string | null
+          p_area_ha?: number | null
+          p_temperature_c?: number | null
+          p_relative_humidity?: number | null
+          p_kp?: number | null
+          p_speed_ms?: number | null
+          p_average_altitude_m?: number | null
+          p_supervisor_name?: string | null
+          p_equipper_name?: string | null
         }
         Returns: string
       }
