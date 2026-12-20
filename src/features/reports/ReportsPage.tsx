@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Activity, AlertTriangle, CalendarDays, Download, Droplets, Gauge, MapPin, Mountain, Plane, RefreshCw, Sprout, Thermometer, Timer, UsersRound, Wind } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { supabase } from '../../lib/supabase'
 import './reports.css'
+
+const ReportsCharts = lazy(() => import('./ReportsCharts'))
 
 type FlightReportRow = {
   id: string
@@ -83,6 +85,7 @@ type ReportActivity = OperationActivityRow & {
 }
 
 type ReportType = 'flights' | 'maintenance' | 'operations'
+type TrendMetric = 'primary' | 'secondary'
 
 function dateKey(date: Date) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -93,6 +96,14 @@ function dateKey(date: Date) {
   }).formatToParts(date)
   const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]))
   return `${values.year}-${values.month}-${values.day}`
+}
+
+function dateLabel(value: string) {
+  return new Intl.DateTimeFormat('es-CO', {
+    timeZone: 'America/Bogota',
+    day: '2-digit',
+    month: 'short',
+  }).format(new Date(`${value}T17:00:00.000Z`)).replace('.', '')
 }
 
 function shiftDateKey(value: string, days: number) {
@@ -163,6 +174,7 @@ export function ReportsPage() {
   const [selectedPilot, setSelectedPilot] = useState('')
   const [reportType, setReportType] = useState<ReportType>('flights')
   const [maintenanceStatus, setMaintenanceStatus] = useState('')
+  const [trendMetric, setTrendMetric] = useState<TrendMetric>('primary')
 
   const loadReport = useCallback(async () => {
     if (!supabase) return
@@ -432,6 +444,61 @@ export function ReportsPage() {
       && (!selectedPilot || operation.pilot_ids.includes(selectedPilot)),
   ), [activityOperations, selectedFarm, selectedPilot])
   const fumigations = filteredActivityOperations.filter((operation) => operation.is_fumigation)
+  const trendConfig = reportType === 'flights'
+    ? trendMetric === 'primary'
+      ? { title: 'Horas voladas', unit: 'h', color: '#41c7b2' }
+      : { title: 'Vuelos registrados', unit: 'vuelos', color: '#7585ff' }
+    : reportType === 'operations'
+      ? trendMetric === 'primary'
+        ? { title: 'Área fumigada', unit: 'ha', color: '#41c7b2' }
+        : { title: 'Litros aplicados', unit: 'L', color: '#4c9dff' }
+      : trendMetric === 'primary'
+        ? { title: 'Intervenciones', unit: 'registros', color: '#ffb454' }
+        : { title: 'Costo registrado', unit: 'COP', color: '#b28cff' }
+  const trendData = useMemo(() => {
+    const points = new Map<string, { day: string; label: string; value: number; records: number }>()
+    const addValue = (timestamp: string, value: number) => {
+      const day = dateKey(new Date(timestamp))
+      const point = points.get(day) ?? { day, label: dateLabel(day), value: 0, records: 0 }
+      point.value += value
+      point.records += 1
+      points.set(day, point)
+    }
+    if (reportType === 'flights') {
+      filteredFlights.forEach((flight) => addValue(flight.logged_at, trendMetric === 'primary' ? Number(flight.flight_hours) : 1))
+    } else if (reportType === 'operations') {
+      fumigations.forEach((operation) => addValue(
+        operation.departure_at,
+        trendMetric === 'primary' ? Number(operation.area_ha ?? 0) : Number(operation.total_liters ?? 0),
+      ))
+    } else {
+      filteredMaintenance.forEach((record) => addValue(
+        record.performed_at,
+        trendMetric === 'primary' ? 1 : Number(record.cost ?? 0),
+      ))
+    }
+    return [...points.values()].sort((a, b) => a.day.localeCompare(b.day))
+  }, [filteredFlights, filteredMaintenance, fumigations, reportType, trendMetric])
+  const flightDroneTotals = useMemo(() => {
+    const totals = new Map<string, { id: string; name: string; hours: number; flights: number }>()
+    for (const flight of filteredFlights) {
+      const item = totals.get(flight.drone_asset_id) ?? { id: flight.drone_asset_id, name: flight.drone_name, hours: 0, flights: 0 }
+      item.hours += Number(flight.flight_hours)
+      item.flights += 1
+      totals.set(flight.drone_asset_id, item)
+    }
+    return [...totals.values()].sort((a, b) => b.hours - a.hours).slice(0, 6)
+  }, [filteredFlights])
+  const maintenanceTypeTotals = useMemo(() => {
+    const totals = new Map<string, { name: string; records: number; cost: number }>()
+    for (const record of filteredMaintenance) {
+      const item = totals.get(record.maintenance_type_name) ?? { name: record.maintenance_type_name, records: 0, cost: 0 }
+      item.records += 1
+      item.cost += Number(record.cost ?? 0)
+      totals.set(record.maintenance_type_name, item)
+    }
+    return [...totals.values()].sort((a, b) => b.records - a.records).slice(0, 6)
+  }, [filteredMaintenance])
   const activityTotals = useMemo(() => {
     const area = fumigations.reduce((sum, operation) => sum + Number(operation.area_ha ?? 0), 0)
     const liters = fumigations.reduce((sum, operation) => sum + Number(operation.total_liters ?? 0), 0)
@@ -660,6 +727,32 @@ export function ReportsPage() {
           <article><span><Activity size={17} /></span><div><strong>{loading ? '…' : activityTotals.kp === null ? '—' : formatNumber(activityTotals.kp, 2)}</strong><small>KP promedio</small></div></article>
         </>}
       </div>
+      <Suspense fallback={<div className="reports-message">Cargando gráficos…</div>}>
+        <ReportsCharts
+          reportType={reportType}
+          loading={loading}
+          title={trendConfig.title}
+          unit={trendConfig.unit}
+          color={trendConfig.color}
+          trendData={trendData}
+          trendMetric={trendMetric}
+          metricOptions={reportType === 'flights'
+            ? [{ value: 'primary', label: 'Horas' }, { value: 'secondary', label: 'Vuelos' }]
+            : reportType === 'operations'
+              ? [{ value: 'primary', label: 'Área' }, { value: 'secondary', label: 'Litros' }]
+              : [{ value: 'primary', label: 'Registros' }, { value: 'secondary', label: 'Costos' }]}
+          startDate={startDate}
+          endDate={endDate}
+          todayDate={todayDate}
+          droneTotals={flightDroneTotals}
+          maintenanceTotals={maintenanceTypeTotals}
+          onMetricChange={setTrendMetric}
+          onPeriodChange={(days) => {
+            setStartDate(shiftDateKey(todayDate, -(days - 1)))
+            setEndDate(todayDate)
+          }}
+        />
+      </Suspense>
       {reportType === 'operations' && (
         <div className="reports-insights-grid">
           <RankingBars

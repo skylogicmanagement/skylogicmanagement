@@ -33,6 +33,36 @@ button {
   color: inherit;
 }
 
+.workspace button:focus-visible,
+.workspace input:focus-visible,
+.workspace select:focus-visible,
+.workspace textarea:focus-visible {
+  outline: 2px solid rgba(88, 166, 255, 0.8);
+  outline-offset: 2px;
+}
+
+.workspace table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+.workspace table tbody tr:hover {
+  background-color: var(--surface-hover);
+}
+
+.workspace .fleet-card,
+.workspace .quick-actions > button {
+  transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease;
+}
+
+.workspace .fleet-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(88, 166, 255, 0.3);
+}
+
+.workspace .quick-actions > button:hover {
+  transform: translateX(2px);
+}
+
 .workspace {
   --surface: #111a2b;
   --surface-raised: #172236;
