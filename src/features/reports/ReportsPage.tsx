@@ -167,7 +167,7 @@ export function ReportsPage() {
   const [maintenanceRecords, setMaintenanceRecords] = useState<ReportMaintenance[]>([])
   const [activityOperations, setActivityOperations] = useState<ReportActivity[]>([])
   const [todayDate] = useState(() => dateKey(new Date()))
-  const [startDate, setStartDate] = useState(() => shiftDateKey(todayDate, -29))
+  const [startDate, setStartDate] = useState(todayDate)
   const [endDate, setEndDate] = useState(todayDate)
   const [selectedDrone, setSelectedDrone] = useState('')
   const [selectedFarm, setSelectedFarm] = useState('')
@@ -207,6 +207,20 @@ export function ReportsPage() {
         setError(permissionError.message)
       } else {
         setCanRead(permission === true)
+        if (permission === true) {
+          const { data: firstOperation, error: firstOperationError } = await supabase.from('operations')
+            .select('departure_at')
+            .eq('org_id', membership.org_id)
+            .not('departure_at', 'is', null)
+            .order('departure_at', { ascending: true })
+            .limit(1)
+            .maybeSingle()
+          if (firstOperationError) {
+            setError(firstOperationError.message)
+          } else {
+            setStartDate(firstOperation?.departure_at ? dateKey(new Date(firstOperation.departure_at)) : todayDate)
+          }
+        }
       }
       setPermissionChecked(true)
       setLoading(false)
@@ -426,7 +440,7 @@ export function ReportsPage() {
       }]
     }))
     setLoading(false)
-  }, [canRead, endDate, orgId, startDate])
+  }, [canRead, endDate, orgId, startDate, todayDate])
 
   useEffect(() => {
     const task = window.setTimeout(() => void loadReport(), 0)

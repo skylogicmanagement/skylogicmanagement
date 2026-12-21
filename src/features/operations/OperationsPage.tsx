@@ -84,6 +84,17 @@ function formatDate(value: string | null) {
   }).format(new Date(value))
 }
 
+function operationDateKey(value: string) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(value))
+  const values = Object.fromEntries(parts.map(({ type, value: partValue }) => [type, partValue]))
+  return `${values.year}-${values.month}-${values.day}`
+}
+
 export function OperationsPage({ userId }: { userId: string }) {
   const reduceMotion = useReducedMotion()
   const [orgId, setOrgId] = useState('')
@@ -102,6 +113,9 @@ export function OperationsPage({ userId }: { userId: string }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [query, setQuery] = useState('')
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+  const [dateOrder, setDateOrder] = useState<'newest' | 'oldest'>('newest')
   const [createOpen, setCreateOpen] = useState(false)
   const [farmOpen, setFarmOpen] = useState(false)
   const [returning, setReturning] = useState<OperationAssetView | null>(null)
@@ -329,19 +343,29 @@ export function OperationsPage({ userId }: { userId: string }) {
     }
     return grouped
   }, [operationAssets])
+  const sortedOperations = useMemo(() => [...operations].sort((a, b) => {
+    const aDate = Date.parse(a.departure_at ?? a.created_at)
+    const bDate = Date.parse(b.departure_at ?? b.created_at)
+    return dateOrder === 'newest' ? bDate - aDate : aDate - bDate
+  }), [dateOrder, operations])
+  const operationNumbers = useMemo(() => new Map(
+    sortedOperations.map((operation, index) => [operation.id, index + 1]),
+  ), [sortedOperations])
   const visibleOperations = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
-    if (!normalized) return operations
-    return operations.filter((operation) => {
+    return sortedOperations.filter((operation) => {
+      const operationDay = operationDateKey(operation.departure_at ?? operation.created_at)
+      if (startDate && operationDay < startDate) return false
+      if (endDate && operationDay > endDate) return false
       const searchable = [
         String(operation.operation_number),
         farmNames.get(operation.farm_id),
         operation.municipality,
         operation.field_location,
       ].join(' ').toLocaleLowerCase()
-      return searchable.includes(normalized)
+      return !normalized || searchable.includes(normalized)
     })
-  }, [farmNames, operations, query])
+  }, [endDate, farmNames, query, sortedOperations, startDate])
   const drones = assets.filter((asset) => asset.asset_type_code === 'drone')
   const activePilots = pilots.filter((pilot) => pilot.active)
   const currentUser = members.find((member) => member.user_id === userId)
@@ -565,6 +589,12 @@ export function OperationsPage({ userId }: { userId: string }) {
           <span>operaciones recientes</span>
         </div>
         <div className="operations-actions">
+          <label className="operation-date-filter"><span>Desde</span><input aria-label="Fecha inicial de operaciones" type="date" value={startDate} max={endDate || undefined} onChange={(event) => setStartDate(event.target.value)} /></label>
+          <label className="operation-date-filter"><span>Hasta</span><input aria-label="Fecha final de operaciones" type="date" value={endDate} min={startDate || undefined} onChange={(event) => setEndDate(event.target.value)} /></label>
+          <select className="operation-date-order" aria-label="Ordenar operaciones por fecha" value={dateOrder} onChange={(event) => setDateOrder(event.target.value === 'oldest' ? 'oldest' : 'newest')}>
+            <option value="newest">Más recientes</option>
+            <option value="oldest">Más antiguas</option>
+          </select>
           <input
             aria-label="Buscar operaciones"
             className="operations-search"
@@ -614,7 +644,7 @@ export function OperationsPage({ userId }: { userId: string }) {
                 <div className="operation-card-header">
                   <div>
                     <span className={`operation-status status-${operation.status}`}>{operation.status === 'completed' ? 'Finalizada' : operation.status === 'cancelled' ? 'Cancelada' : 'En campo'}</span>
-                    <h2>Operación #{operation.operation_number}</h2>
+                    <h2>Operación #{operationNumbers.get(operation.id) ?? index + 1}</h2>
                     <p><MapPin size={14} />{farmNames.get(operation.farm_id) ?? 'Finca sin nombre'}{operation.municipality ? ` · ${operation.municipality}` : ''}</p>
                   </div>
                   <div className="operation-date"><Clock3 size={15} /><span>{operation.drone_asset_id ? 'Inicio' : 'Salida'}</span><strong>{formatDate(operation.departure_at)}</strong></div>

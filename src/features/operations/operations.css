@@ -41,6 +41,30 @@
   flex-wrap: wrap;
 }
 
+.operation-date-filter {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.operation-date-filter input,
+.operation-date-order {
+  min-width: 125px;
+  height: 38px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 9px;
+}
+
+.operation-date-order option {
+  background: var(--surface);
+}
+
 .operations-search {
   width: min(290px, 30vw);
   height: 38px;
@@ -665,6 +689,15 @@
   .operations-search {
     width: 100%;
     flex: 1 1 100%;
+  }
+
+  .operation-date-filter {
+    flex: 1 1 140px;
+  }
+
+  .operation-date-filter input,
+  .operation-date-order {
+    width: 100%;
   }
 
   .operations-actions .primary-button,
