@@ -16,8 +16,15 @@ type Farm = {
   notes: string | null
   active: boolean
 }
-type FarmOperation = { id: string; farm_id: string; departure_at: string | null }
-type FlightLog = { farm_id: string; flight_hours: number }
+type FarmOperation = {
+  id: string
+  farm_id: string
+  departure_at: string | null
+  status: string
+  drone_asset_id: string | null
+  flight_time_minutes: number | null
+}
+type FlightLog = { farm_id: string; operation_id: string; drone_asset_id: string; flight_hours: number }
 type FarmDraft = {
   name: string
   municipality: string
@@ -41,7 +48,7 @@ const emptyDraft: FarmDraft = {
 }
 
 function formatHours(hours: number) {
-  return `${new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 }).format(hours)} h`
+  return `${new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(hours)} h`
 }
 
 function formatDate(value: string | null) {
@@ -82,21 +89,22 @@ export function FarmsPage({ userId }: { userId: string }) {
     }
 
     setOrgId(membership.org_id)
-    const [farmsResult, operationsResult, manageResult, flightReadResult] = await Promise.all([
+    const [farmsResult, operationsResult, manageResult, flightReadResult, operationsReadResult] = await Promise.all([
       supabase.from('farms')
         .select('id, name, municipality, department, address, owner_or_customer, contact_name, phone, notes, active')
         .eq('org_id', membership.org_id)
         .order('name'),
       supabase.from('operations')
-        .select('id, farm_id, departure_at')
+        .select('id, farm_id, departure_at, status, drone_asset_id, flight_time_minutes')
         .eq('org_id', membership.org_id)
         .order('departure_at', { ascending: false, nullsFirst: false })
         .order('id')
         .range(0, 999),
       supabase.rpc('has_org_permission', { target_org: membership.org_id, permission: 'operations.manage' }),
       supabase.rpc('has_org_permission', { target_org: membership.org_id, permission: 'assets.read' }),
+      supabase.rpc('has_org_permission', { target_org: membership.org_id, permission: 'operations.read' }),
     ])
-    const firstError = farmsResult.error ?? operationsResult.error ?? manageResult.error ?? flightReadResult.error
+    const firstError = farmsResult.error ?? operationsResult.error ?? manageResult.error ?? flightReadResult.error ?? operationsReadResult.error
     if (firstError) {
       setError(firstError.message)
       setLoading(false)
@@ -106,7 +114,7 @@ export function FarmsPage({ userId }: { userId: string }) {
     const operationRows = [...(operationsResult.data ?? [])]
     for (let offset = operationRows.length; operationRows.length > 0 && operationRows.length % 1000 === 0; offset += 1000) {
       const { data, error: pageError } = await supabase.from('operations')
-        .select('id, farm_id, departure_at')
+        .select('id, farm_id, departure_at, status, drone_asset_id, flight_time_minutes')
         .eq('org_id', membership.org_id)
         .order('departure_at', { ascending: false, nullsFirst: false })
         .order('id')
@@ -124,13 +132,13 @@ export function FarmsPage({ userId }: { userId: string }) {
     setFarms(farmRows)
     setOperations(operationRows)
     setCanManage(manageResult.data === true)
-    if (flightReadResult.data === true) {
+    if (flightReadResult.data === true || operationsReadResult.data === true || manageResult.data === true) {
       const flightRows: FlightLog[] = []
       let offset = 0
       while (true) {
         const { data, error: flightError } = await supabase
           .from('flight_logs')
-          .select('farm_id, flight_hours')
+          .select('farm_id, operation_id, drone_asset_id, flight_hours')
           .eq('org_id', membership.org_id)
           .order('id')
           .range(offset, offset + 999)
@@ -167,9 +175,18 @@ export function FarmsPage({ userId }: { userId: string }) {
   }, [operations])
   const hourStats = useMemo(() => {
     const totals = new Map<string, number>()
-    for (const log of flightLogs) totals.set(log.farm_id, (totals.get(log.farm_id) ?? 0) + Number(log.flight_hours))
+    const operationDroneKeys = new Set<string>()
+    for (const operation of operations) {
+      if (operation.status === 'cancelled' || operation.flight_time_minutes === null) continue
+      totals.set(operation.farm_id, (totals.get(operation.farm_id) ?? 0) + Number(operation.flight_time_minutes) / 60)
+      if (operation.drone_asset_id) operationDroneKeys.add(`${operation.id}:${operation.drone_asset_id}`)
+    }
+    for (const log of flightLogs) {
+      if (operationDroneKeys.has(`${log.operation_id}:${log.drone_asset_id}`)) continue
+      totals.set(log.farm_id, (totals.get(log.farm_id) ?? 0) + Number(log.flight_hours))
+    }
     return totals
-  }, [flightLogs])
+  }, [flightLogs, operations])
   const visibleFarms = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
     if (!normalized) return farms
