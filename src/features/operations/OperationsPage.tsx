@@ -115,7 +115,7 @@ export function OperationsPage({ userId }: { userId: string }) {
   const [query, setQuery] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
-  const [dateOrder, setDateOrder] = useState<'newest' | 'oldest'>('newest')
+  const [dateOrder, setDateOrder] = useState<'newest' | 'oldest'>('oldest')
   const [createOpen, setCreateOpen] = useState(false)
   const [farmOpen, setFarmOpen] = useState(false)
   const [returning, setReturning] = useState<OperationAssetView | null>(null)
@@ -189,7 +189,7 @@ export function OperationsPage({ userId }: { userId: string }) {
           .eq('org_id', currentOrgId)
           .order('departure_at', { ascending: false, nullsFirst: false })
           .order('created_at', { ascending: false })
-          .limit(100),
+          .range(0, 999),
         supabase
           .from('farms')
           .select('id, name, municipality, active')
@@ -253,7 +253,25 @@ export function OperationsPage({ userId }: { userId: string }) {
       user_id,
       display_name: profileById.get(user_id) ?? 'Usuario sin nombre registrado',
     }))
-    const operationRows = operationsResult.data ?? []
+    const operationRows = [...(operationsResult.data ?? [])]
+    let hasMoreOperations = operationRows.length === 1000
+    let operationOffset = operationRows.length
+    while (hasMoreOperations) {
+      const { data, error: operationPageError } = await supabase.from('operations')
+        .select('id, operation_number, status, farm_id, municipality, field_location, departure_at, returned_at, operation_ended_at, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, volume_l_ha, total_liters, mixture, area_ha, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name, created_at, notes')
+        .eq('org_id', currentOrgId)
+        .order('departure_at', { ascending: false, nullsFirst: false })
+        .order('created_at', { ascending: false })
+        .range(operationOffset, operationOffset + 999)
+      if (operationPageError) {
+        setError(operationPageError.message)
+        setLoading(false)
+        return
+      }
+      operationRows.push(...(data ?? []))
+      hasMoreOperations = data?.length === 1000
+      operationOffset += 1000
+    }
     const operationIds = operationRows.map(({ id }) => id)
     const openAssetsResult = operationIds.length
       ? await supabase
@@ -346,11 +364,11 @@ export function OperationsPage({ userId }: { userId: string }) {
   const sortedOperations = useMemo(() => [...operations].sort((a, b) => {
     const aDate = Date.parse(a.departure_at ?? a.created_at)
     const bDate = Date.parse(b.departure_at ?? b.created_at)
-    return dateOrder === 'newest' ? bDate - aDate : aDate - bDate
+    const dateDifference = dateOrder === 'newest' ? bDate - aDate : aDate - bDate
+    if (dateDifference !== 0) return dateDifference
+    const createdDifference = Date.parse(a.created_at) - Date.parse(b.created_at)
+    return dateOrder === 'newest' ? -createdDifference : createdDifference
   }), [dateOrder, operations])
-  const operationNumbers = useMemo(() => new Map(
-    sortedOperations.map((operation, index) => [operation.id, index + 1]),
-  ), [sortedOperations])
   const visibleOperations = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
     return sortedOperations.filter((operation) => {
@@ -644,7 +662,7 @@ export function OperationsPage({ userId }: { userId: string }) {
                 <div className="operation-card-header">
                   <div>
                     <span className={`operation-status status-${operation.status}`}>{operation.status === 'completed' ? 'Finalizada' : operation.status === 'cancelled' ? 'Cancelada' : 'En campo'}</span>
-                    <h2>Operación #{operationNumbers.get(operation.id) ?? index + 1}</h2>
+                    <h2>Operación #{operation.operation_number}</h2>
                     <p><MapPin size={14} />{farmNames.get(operation.farm_id) ?? 'Finca sin nombre'}{operation.municipality ? ` · ${operation.municipality}` : ''}</p>
                   </div>
                   <div className="operation-date"><Clock3 size={15} /><span>{operation.drone_asset_id ? 'Inicio' : 'Salida'}</span><strong>{formatDate(operation.departure_at)}</strong></div>
