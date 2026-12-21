@@ -197,6 +197,14 @@ referencia medible, la aplicación lo muestra para evitar presentar una fecha ca
 como si fuera cierta. Los movimientos de instalación o consumo pueden vincularse a una
 intervención y un activo.
 
+`get_equipment_service_projection` expone a los usuarios de mantenimiento el avance de
+cada dron frente a sus planes por horas y estima la fecha del siguiente servicio con el
+promedio diario de vuelo de los últimos 30, 60 o 90 días. Combina `flight_logs` con las
+horas capturadas directamente en `operations`, evitando duplicar operaciones con ambos
+registros. Si no hay lecturas recientes o no se conoce la base desde el último servicio,
+la proyección de fecha queda vacía; no sustituye los intervalos indicados por el
+fabricante.
+
 La migración de flujos de mantenimiento expone funciones transaccionales para iniciar y
 cerrar una intervención. Iniciarla cambia el estado del activo a mantenimiento; mientras
 exista una intervención abierta no se puede volver a habilitar ni desactivar el activo.

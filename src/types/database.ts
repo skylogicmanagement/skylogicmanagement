@@ -660,6 +660,24 @@ export interface Database {
           alert_status: 'overdue' | 'due' | 'upcoming' | 'untracked'
         }>
       }
+      get_equipment_service_projection: {
+        Args: { p_org_id: string; p_period_days?: number }
+        Returns: Array<{
+          asset_id: string
+          asset_name: string
+          internal_code: string
+          plan_id: string
+          plan_name: string
+          total_flight_hours: number | null
+          hours_since_maintenance: number | null
+          interval_flight_hours: number
+          hours_remaining: number | null
+          recent_flight_hours: number
+          average_daily_hours: number
+          estimated_service_date: string | null
+          last_maintenance_at: string | null
+        }>
+      }
       assign_asset: {
         Args: {
           p_org_id: string

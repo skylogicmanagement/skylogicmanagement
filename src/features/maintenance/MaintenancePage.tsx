@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, CalendarClock, Check, ClipboardCheck, Paperclip, Plus, RefreshCw, Trash2, Wrench, X } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Check, ClipboardCheck, Clock3, Gauge, Paperclip, Plane, Plus, RefreshCw, Trash2, TrendingUp, Wrench, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { supabase } from '../../lib/supabase'
 import { DocumentAttachments } from '../documents/DocumentAttachments'
@@ -64,6 +64,21 @@ type MaintenanceAlert = {
   days_remaining: number | null
   alert_status: 'overdue' | 'due' | 'upcoming' | 'untracked'
 }
+type EquipmentHoursProjection = {
+  asset_id: string
+  asset_name: string
+  internal_code: string
+  plan_id: string
+  plan_name: string
+  total_flight_hours: number | null
+  hours_since_maintenance: number | null
+  interval_flight_hours: number
+  hours_remaining: number | null
+  recent_flight_hours: number
+  average_daily_hours: number
+  estimated_service_date: string | null
+  last_maintenance_at: string | null
+}
 
 function stockKey(option: InventoryOption) {
   return `${option.item_id}:${option.location_id}`
@@ -79,6 +94,19 @@ function localDateTimeValue() {
 function formatDate(value: string | null) {
   if (!value) return 'Sin programar'
   return new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+}
+
+function formatProjectionDate(value: string | null) {
+  if (!value) return 'Sin estimación'
+  return new Intl.DateTimeFormat('es-CO', {
+    dateStyle: 'medium',
+    timeZone: 'America/Bogota',
+  }).format(new Date(`${value}T17:00:00.000Z`))
+}
+
+function formatHours(value: number | null) {
+  if (value === null) return 'Sin registro'
+  return `${new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 2 }).format(value)} h`
 }
 
 function formatCurrency(value: number | null) {
@@ -101,6 +129,10 @@ export function MaintenancePage() {
   const [maintenanceTypes, setMaintenanceTypes] = useState<MaintenanceType[]>([])
   const [plans, setPlans] = useState<MaintenancePlan[]>([])
   const [maintenanceAlerts, setMaintenanceAlerts] = useState<MaintenanceAlert[]>([])
+  const [hoursProjections, setHoursProjections] = useState<EquipmentHoursProjection[]>([])
+  const [projectionPeriod, setProjectionPeriod] = useState(90)
+  const [projectionLoading, setProjectionLoading] = useState(false)
+  const [projectionError, setProjectionError] = useState('')
   const [records, setRecords] = useState<MaintenanceRecord[]>([])
   const [members, setMembers] = useState<Member[]>([])
   const [assetStatuses, setAssetStatuses] = useState<StatusOption[]>([])
@@ -272,20 +304,45 @@ export function MaintenancePage() {
     setLoading(false)
   }, [])
 
+  const loadHoursProjection = useCallback(async (currentOrgId: string, periodDays: number) => {
+    if (!supabase || !currentOrgId) return
+    setProjectionLoading(true)
+    setProjectionError('')
+    const { data, error: projectionLoadError } = await supabase.rpc('get_equipment_service_projection', {
+      p_org_id: currentOrgId,
+      p_period_days: periodDays,
+    })
+    if (projectionLoadError) {
+      setHoursProjections([])
+      setProjectionError(projectionLoadError.message)
+    } else {
+      setHoursProjections(data ?? [])
+    }
+    setProjectionLoading(false)
+  }, [])
+
   useEffect(() => {
     const task = window.setTimeout(() => void loadData(), 0)
     return () => window.clearTimeout(task)
   }, [loadData])
 
   useEffect(() => {
+    if (!orgId) return
+    const task = window.setTimeout(() => void loadHoursProjection(orgId, projectionPeriod), 0)
+    return () => window.clearTimeout(task)
+  }, [loadHoursProjection, orgId, projectionPeriod])
+
+  useEffect(() => {
     const client = supabase
     if (!client || !orgId) return
     const channel = client
       .channel(`maintenance-${orgId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance_records', filter: `org_id=eq.${orgId}` }, () => void loadData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance_plans', filter: `org_id=eq.${orgId}` }, () => void loadData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'assets', filter: `org_id=eq.${orgId}` }, () => void loadData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'drone_details', filter: `org_id=eq.${orgId}` }, () => void loadData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance_records', filter: `org_id=eq.${orgId}` }, () => { void loadData(); void loadHoursProjection(orgId, projectionPeriod) })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance_plans', filter: `org_id=eq.${orgId}` }, () => { void loadData(); void loadHoursProjection(orgId, projectionPeriod) })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assets', filter: `org_id=eq.${orgId}` }, () => { void loadData(); void loadHoursProjection(orgId, projectionPeriod) })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'drone_details', filter: `org_id=eq.${orgId}` }, () => { void loadData(); void loadHoursProjection(orgId, projectionPeriod) })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'flight_logs', filter: `org_id=eq.${orgId}` }, () => void loadHoursProjection(orgId, projectionPeriod))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'operations', filter: `org_id=eq.${orgId}` }, () => void loadHoursProjection(orgId, projectionPeriod))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory_items', filter: `org_id=eq.${orgId}` }, () => void loadData())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory_movements', filter: `org_id=eq.${orgId}` }, () => void loadData())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory_location_balances', filter: `org_id=eq.${orgId}` }, () => void loadData())
@@ -297,7 +354,7 @@ export function MaintenancePage() {
     return () => {
       void client.removeChannel(channel)
     }
-  }, [loadData, orgId])
+  }, [loadData, loadHoursProjection, orgId, projectionPeriod])
 
   const filteredRecords = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
@@ -315,6 +372,12 @@ export function MaintenancePage() {
   const completedCount = records.filter((record) => record.status === 'completed').length
   const unavailableCount = assets.filter((asset) => asset.status === 'maintenance' || asset.status === 'repair').length
   const urgentAlertCount = maintenanceAlerts.filter((alert) => alert.alert_status === 'overdue' || alert.alert_status === 'due').length
+  const projectionEquipment = [...new Map(hoursProjections.map((projection) => [projection.asset_id, projection])).values()]
+  const projectionNearServiceCount = new Set(hoursProjections
+    .filter((projection) => projection.hours_remaining !== null
+      && projection.hours_remaining <= projection.interval_flight_hours * 0.1)
+    .map((projection) => projection.asset_id)).size
+  const projectionRecentHours = projectionEquipment.reduce((sum, projection) => sum + projection.recent_flight_hours, 0)
   const selectedAsset = assets.find((asset) => asset.id === draft.asset_id)
   const filteredPlans = plans.filter((plan) => plan.asset_type_code === selectedAsset?.asset_type_code)
   const memberNames = new Map(members.map((member) => [member.user_id, member.display_name]))
@@ -429,7 +492,7 @@ export function MaintenancePage() {
         </div>
         <div className="maintenance-actions">
           <input className="maintenance-search" aria-label="Buscar mantenimientos" placeholder="Buscar por equipo, técnico o diagnóstico" value={query} onChange={(event) => setQuery(event.target.value)} />
-          <button className="icon-button" type="button" aria-label="Actualizar mantenimientos" onClick={() => { setLoading(true); void loadData() }} disabled={loading}><RefreshCw size={17} /></button>
+          <button className="icon-button" type="button" aria-label="Actualizar mantenimientos" onClick={() => { setLoading(true); void loadData(); void loadHoursProjection(orgId, projectionPeriod) }} disabled={loading || projectionLoading}><RefreshCw size={17} /></button>
           {canManagePlans && <button className="secondary-button" type="button" onClick={() => setPlanOpen(true)}><CalendarClock size={16} /> Nuevo plan</button>}
           {canManage && <button className="primary-button" type="button" onClick={() => setCreateOpen(true)}><Plus size={16} /> Registrar intervención</button>}
         </div>
@@ -503,6 +566,101 @@ export function MaintenancePage() {
             })}
           </div>
         )}
+      </section>
+
+      <section className="maintenance-section maintenance-projection-section">
+        <div className="maintenance-section-heading maintenance-projection-heading">
+          <div>
+            <h2><TrendingUp size={16} /> Proyección de servicio por horas</h2>
+            <p>Compara el uso acumulado con cada intervalo preventivo y estima cuándo se alcanzaría el siguiente servicio.</p>
+          </div>
+          <label className="maintenance-projection-period">
+            <span>Uso reciente</span>
+            <select value={projectionPeriod} onChange={(event) => setProjectionPeriod(Number(event.target.value))} disabled={projectionLoading}>
+              <option value={30}>30 días</option>
+              <option value={60}>60 días</option>
+              <option value={90}>90 días</option>
+            </select>
+          </label>
+        </div>
+        {projectionError && <div className="inline-error maintenance-projection-error" role="alert"><AlertTriangle size={15} />No se pudo calcular la proyección: {projectionError}</div>}
+        {!projectionError && (
+          <div className="maintenance-projection-summary">
+            <article><span className="projection-summary-icon projection-icon-blue"><Plane size={16} /></span><div><strong>{projectionLoading ? '…' : projectionEquipment.length}</strong><small>Equipos con plan por horas</small></div></article>
+            <article><span className="projection-summary-icon projection-icon-amber"><AlertTriangle size={16} /></span><div><strong>{projectionLoading ? '…' : projectionNearServiceCount}</strong><small>Vencidos o dentro del 10%</small></div></article>
+            <article><span className="projection-summary-icon projection-icon-green"><Clock3 size={16} /></span><div><strong>{projectionLoading ? '…' : formatHours(projectionRecentHours)}</strong><small>Horas en los últimos {projectionPeriod} días</small></div></article>
+          </div>
+        )}
+        {projectionLoading ? (
+          <div className="maintenance-empty compact"><span className="loading-spinner" /> Calculando proyección con los datos de uso…</div>
+        ) : projectionError ? null : hoursProjections.length === 0 ? (
+          <div className="maintenance-empty compact"><Gauge size={19} /><span>No hay drones con un plan preventivo que use intervalos de horas. Configura un plan para habilitar la proyección.</span></div>
+        ) : (
+          <div className="maintenance-projection-grid">
+            {hoursProjections.map((projection) => {
+              const progress = projection.hours_since_maintenance === null
+                ? 0
+                : Math.min(Math.max((projection.hours_since_maintenance / projection.interval_flight_hours) * 100, 0), 100)
+              const serviceState = projection.hours_remaining === null
+                ? 'Sin lecturas'
+                : projection.hours_remaining < 0
+                  ? 'Vencido'
+                  : projection.hours_remaining === 0
+                    ? 'Servicio requerido'
+                    : projection.hours_remaining <= projection.interval_flight_hours * 0.1
+                      ? 'Próximo'
+                      : 'En rango'
+              const serviceStateClass = serviceState === 'Vencido' || serviceState === 'Servicio requerido'
+                ? 'projection-state-overdue'
+                : serviceState === 'Próximo'
+                  ? 'projection-state-upcoming'
+                  : projection.hours_remaining === null ? 'projection-state-untracked' : 'projection-state-ok'
+              return (
+                <article className={`maintenance-projection-card ${serviceStateClass}`} key={`${projection.asset_id}:${projection.plan_id}`}>
+                  <header>
+                    <span className="maintenance-projection-drone"><Plane size={17} /></span>
+                    <div className="maintenance-projection-name"><strong>{projection.asset_name}</strong><small>{projection.internal_code} · {projection.plan_name}</small></div>
+                    <span className="maintenance-projection-state">{serviceState}</span>
+                  </header>
+                  <div className="maintenance-projection-meter">
+                    <div><span>Horas desde el último servicio</span><strong>{formatHours(projection.hours_since_maintenance)}</strong></div>
+                    <div
+                      className="maintenance-projection-track"
+                      role="progressbar"
+                      aria-label={`Avance del intervalo preventivo para ${projection.asset_name}`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(progress)}
+                    >
+                      <span style={{ width: `${progress}%` }} />
+                    </div>
+                    <small>{formatHours(projection.interval_flight_hours)} por intervalo · {projection.hours_remaining !== null && projection.hours_remaining < 0
+                      ? `vencido por ${formatHours(Math.abs(projection.hours_remaining))}`
+                      : `quedan ${formatHours(projection.hours_remaining)}`}</small>
+                  </div>
+                  <div className="maintenance-projection-details">
+                    <div><small>Horas acumuladas</small><strong>{formatHours(projection.total_flight_hours)}</strong></div>
+                    <div><small>Promedio ({projectionPeriod} d)</small><strong>{formatHours(projection.average_daily_hours)} / día</strong></div>
+                    <div><small>Último servicio</small><strong>{formatProjectionDate(projection.last_maintenance_at)}</strong></div>
+                  </div>
+                  <footer>
+                    <span><CalendarClock size={14} /> {projection.hours_remaining !== null && projection.hours_remaining <= 0
+                      ? 'Servicio ya requerido'
+                      : projection.estimated_service_date
+                        ? `Proyección: ${formatProjectionDate(projection.estimated_service_date)}`
+                        : `Sin uso suficiente para proyectar fecha en ${projectionPeriod} días`}</span>
+                    {canManage && <button className="secondary-button" type="button" onClick={() => {
+                      setDraft((current) => ({ ...current, asset_id: projection.asset_id, plan_id: projection.plan_id }))
+                      setError('')
+                      setCreateOpen(true)
+                    }}><Wrench size={14} /> Iniciar servicio</button>}
+                  </footer>
+                </article>
+              )
+            })}
+          </div>
+        )}
+        <p className="maintenance-projection-note">La fecha es una estimación, calculada con el promedio de vuelo del periodo seleccionado. La proyección combina los registros de vuelo y el tiempo capturado en las operaciones; valida siempre el intervalo del fabricante antes de programar.</p>
       </section>
 
       <section className="maintenance-section">
