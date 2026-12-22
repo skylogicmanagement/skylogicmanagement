@@ -136,8 +136,9 @@ estado, operador principal, responsable, entrega y recepcion.
 `operation_number` es un consecutivo persistido por organización. La migración
 `20261221150000_stable_operation_numbers.sql` asigna los números existentes según la
 fecha de operación (y el momento de creación para desempatar) y continúa el contador
-por organización para nuevas operaciones. Ordenar o filtrar la lista no altera esos
-números.
+por organización para nuevas operaciones. Al eliminar una operación, se compactan los
+números de las operaciones restantes y el contador continúa desde el último número
+disponible. Ordenar o filtrar la lista no altera esos números.
 
 `operation_assets` representa cada activo incluido en una operacion. Conserva estado de
 salida, estado de regreso, entrega, recepcion, devolucion parcial y observaciones.
