@@ -115,7 +115,7 @@ export function OperationsPage({ userId }: { userId: string }) {
   const [query, setQuery] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
-  const [dateOrder, setDateOrder] = useState<'newest' | 'oldest'>('oldest')
+  const [dateOrder, setDateOrder] = useState<'newest' | 'oldest'>('newest')
   const [createOpen, setCreateOpen] = useState(false)
   const [farmOpen, setFarmOpen] = useState(false)
   const [returning, setReturning] = useState<OperationAssetView | null>(null)
