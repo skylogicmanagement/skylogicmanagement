@@ -37,6 +37,54 @@ type Operation = {
   created_at: string
   notes: string | null
 }
+type OperationEditDraft = {
+  farm_id: string
+  drone_asset_id: string
+  pilot_id: string
+  started_at: string
+  ended_at: string
+  takeoff_count: string
+  flight_hours: string
+  flight_minutes: string
+  volume_l_ha: string
+  total_liters: string
+  mixture: string
+  area_ha: string
+  temperature_c: string
+  relative_humidity: string
+  kp: string
+  speed_ms: string
+  average_altitude_m: string
+  supervisor_name: string
+  equipper_name: string
+  municipality: string
+  field_location: string
+  notes: string
+}
+const emptyOperationEditDraft: OperationEditDraft = {
+  farm_id: '',
+  drone_asset_id: '',
+  pilot_id: '',
+  started_at: '',
+  ended_at: '',
+  takeoff_count: '',
+  flight_hours: '',
+  flight_minutes: '',
+  volume_l_ha: '',
+  total_liters: '',
+  mixture: '',
+  area_ha: '',
+  temperature_c: '',
+  relative_humidity: '',
+  kp: '',
+  speed_ms: '',
+  average_altitude_m: '',
+  supervisor_name: '',
+  equipper_name: '',
+  municipality: '',
+  field_location: '',
+  notes: '',
+}
 type OperationAsset = {
   id: string
   operation_id: string
@@ -55,8 +103,9 @@ const returnConditions = [
   { code: 'needs_inspection', label: 'Requiere inspección' },
 ] as const
 
-function localDateTimeValue() {
-  const date = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
+function localDateTimeValue(value?: string | null) {
+  const date = value ? new Date(value) : new Date()
+  date.setTime(date.getTime() - date.getTimezoneOffset() * 60_000)
   return date.toISOString().slice(0, 16)
 }
 
@@ -74,6 +123,34 @@ function formatDuration(minutes: number) {
 
 function optionalNumber(value: string) {
   return value === '' ? null : Number(value)
+}
+
+function operationEditDraftFrom(operation: Operation): OperationEditDraft {
+  const flightMinutes = operation.flight_time_minutes ?? 0
+  return {
+    farm_id: operation.farm_id,
+    drone_asset_id: operation.drone_asset_id ?? '',
+    pilot_id: operation.pilot_id ?? '',
+    started_at: operation.departure_at ? localDateTimeValue(operation.departure_at) : '',
+    ended_at: operation.operation_ended_at ? localDateTimeValue(operation.operation_ended_at) : '',
+    takeoff_count: operation.takeoff_count === null ? '' : String(operation.takeoff_count),
+    flight_hours: operation.flight_time_minutes === null ? '' : String(Math.floor(flightMinutes / 60)),
+    flight_minutes: operation.flight_time_minutes === null ? '' : String(flightMinutes % 60),
+    volume_l_ha: operation.volume_l_ha === null ? '' : String(operation.volume_l_ha),
+    total_liters: operation.total_liters === null ? '' : String(operation.total_liters),
+    mixture: operation.mixture ?? '',
+    area_ha: operation.area_ha === null ? '' : String(operation.area_ha),
+    temperature_c: operation.temperature_c === null ? '' : String(operation.temperature_c),
+    relative_humidity: operation.relative_humidity === null ? '' : String(operation.relative_humidity),
+    kp: operation.kp === null ? '' : String(operation.kp),
+    speed_ms: operation.speed_ms === null ? '' : String(operation.speed_ms),
+    average_altitude_m: operation.average_altitude_m === null ? '' : String(operation.average_altitude_m),
+    supervisor_name: operation.supervisor_name ?? '',
+    equipper_name: operation.equipper_name ?? '',
+    municipality: operation.municipality ?? '',
+    field_location: operation.field_location ?? '',
+    notes: operation.notes ?? '',
+  }
 }
 
 function formatDate(value: string | null) {
@@ -154,7 +231,7 @@ export function OperationsPage({ userId }: { userId: string }) {
     notes: '',
     flight_hours: '',
   })
-  const [operationEditDraft, setOperationEditDraft] = useState({ farm_id: '', municipality: '', field_location: '', notes: '' })
+  const [operationEditDraft, setOperationEditDraft] = useState<OperationEditDraft>(emptyOperationEditDraft)
 
   const loadData = useCallback(async () => {
     if (!supabase) return
@@ -549,11 +626,37 @@ export function OperationsPage({ userId }: { userId: string }) {
   async function saveOperation(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!supabase || !orgId || !editingOperation) return
+    if (operationEditDraft.started_at && operationEditDraft.ended_at
+      && elapsedMinutes(operationEditDraft.started_at, operationEditDraft.ended_at) === null) {
+      setError('La hora de fin debe ser igual o posterior a la hora de inicio.')
+      return
+    }
     setSaving(true)
     setError('')
     setNotice('')
     const { data, error: updateError } = await supabase.from('operations').update({
       farm_id: operationEditDraft.farm_id,
+      drone_asset_id: operationEditDraft.drone_asset_id || null,
+      pilot_id: operationEditDraft.pilot_id || null,
+      departure_at: editingOperation.status === 'completed'
+        ? editingOperation.departure_at
+        : operationEditDraft.started_at ? new Date(operationEditDraft.started_at).toISOString() : null,
+      operation_ended_at: operationEditDraft.ended_at ? new Date(operationEditDraft.ended_at).toISOString() : null,
+      takeoff_count: optionalNumber(operationEditDraft.takeoff_count),
+      flight_time_minutes: operationEditDraft.flight_hours === '' && operationEditDraft.flight_minutes === ''
+        ? null
+        : (Number(operationEditDraft.flight_hours || 0) * 60) + Number(operationEditDraft.flight_minutes || 0),
+      volume_l_ha: optionalNumber(operationEditDraft.volume_l_ha),
+      total_liters: optionalNumber(operationEditDraft.total_liters),
+      mixture: operationEditDraft.mixture.trim() || null,
+      area_ha: optionalNumber(operationEditDraft.area_ha),
+      temperature_c: optionalNumber(operationEditDraft.temperature_c),
+      relative_humidity: optionalNumber(operationEditDraft.relative_humidity),
+      kp: optionalNumber(operationEditDraft.kp),
+      speed_ms: optionalNumber(operationEditDraft.speed_ms),
+      average_altitude_m: optionalNumber(operationEditDraft.average_altitude_m),
+      supervisor_name: operationEditDraft.supervisor_name.trim() || null,
+      equipper_name: operationEditDraft.equipper_name.trim() || null,
       municipality: operationEditDraft.municipality.trim() || null,
       field_location: operationEditDraft.field_location.trim() || null,
       notes: operationEditDraft.notes.trim() || null,
@@ -668,7 +771,8 @@ export function OperationsPage({ userId }: { userId: string }) {
                   <div className="operation-date"><Clock3 size={15} /><span>{operation.drone_asset_id ? 'Inicio' : 'Salida'}</span><strong>{formatDate(operation.departure_at)}</strong></div>
                   {canManage && operation.status !== 'cancelled' && <button className="operation-edit-button" type="button" onClick={() => {
                     setEditingOperation(operation)
-                    setOperationEditDraft({ farm_id: operation.farm_id, municipality: operation.municipality ?? '', field_location: operation.field_location ?? '', notes: operation.notes ?? '' })
+                    setOperationEditDraft(operationEditDraftFrom(operation))
+                    setError('')
                   }}>Editar</button>}
                   {canManage && <button className="operation-delete-button" type="button" aria-label={`Eliminar operación ${operation.operation_number}`} onClick={() => setDeletingOperation(operation)}><Trash2 size={14} />Eliminar</button>}
                 </div>
@@ -821,9 +925,57 @@ export function OperationsPage({ userId }: { userId: string }) {
                 const farm = farms.find(({ id }) => id === event.target.value)
                 setOperationEditDraft((current) => ({ ...current, farm_id: event.target.value, municipality: farm?.municipality ?? current.municipality }))
               }}>{farms.filter((farm) => farm.active || farm.id === operationEditDraft.farm_id).map((farm) => <option key={farm.id} value={farm.id}>{farm.name}{farm.municipality ? ` · ${farm.municipality}` : ''}{farm.active ? '' : ' · inactiva'}</option>)}</select></label>
+              <div className="operation-form-grid">
+                <label>Dron<select value={operationEditDraft.drone_asset_id} onChange={(event) => setOperationEditDraft((current) => ({ ...current, drone_asset_id: event.target.value }))}>
+                  <option value="">Sin dron</option>
+                  {operationEditDraft.drone_asset_id && !drones.some(({ id }) => id === operationEditDraft.drone_asset_id) && <option value={operationEditDraft.drone_asset_id}>{relatedAssetsById[operationEditDraft.drone_asset_id]?.name ?? 'Dron actual'} · no disponible</option>}
+                  {drones.map((drone) => <option key={drone.id} value={drone.id}>{drone.name} · {drone.internal_code}</option>)}
+                </select></label>
+                <label>Piloto<select value={operationEditDraft.pilot_id} onChange={(event) => setOperationEditDraft((current) => ({ ...current, pilot_id: event.target.value }))}>
+                  <option value="">Sin piloto</option>
+                  {operationEditDraft.pilot_id && !activePilots.some(({ id }) => id === operationEditDraft.pilot_id) && <option value={operationEditDraft.pilot_id}>{pilots.find(({ id }) => id === operationEditDraft.pilot_id)?.full_name ?? 'Piloto actual'} · inactivo</option>}
+                  {activePilots.map((pilot) => <option key={pilot.id} value={pilot.id}>{pilot.full_name}</option>)}
+                </select></label>
+              </div>
+              <div className="operation-form-grid">
+                <label>Inicio de la operación<input type="datetime-local" value={operationEditDraft.started_at} disabled={editingOperation.status === 'completed'} onChange={(event) => setOperationEditDraft((current) => ({ ...current, started_at: event.target.value }))} /></label>
+                <label>Fin de la operación<input type="datetime-local" min={operationEditDraft.started_at || undefined} value={operationEditDraft.ended_at} onChange={(event) => setOperationEditDraft((current) => ({ ...current, ended_at: event.target.value }))} /></label>
+              </div>
+              {editingOperation.status === 'completed' && <p className="form-hint">El inicio de una operación finalizada se conserva para mantener la trazabilidad.</p>}
+              <label className="operation-calculated-duration">Duración calculada<span>{elapsedMinutes(operationEditDraft.started_at, operationEditDraft.ended_at) === null ? 'Ingresa un inicio y un fin válidos' : formatDuration(elapsedMinutes(operationEditDraft.started_at, operationEditDraft.ended_at) ?? 0)}</span></label>
+              <label>Número de despegues<input type="number" min="0" step="1" value={operationEditDraft.takeoff_count} onChange={(event) => setOperationEditDraft((current) => ({ ...current, takeoff_count: event.target.value }))} /></label>
+              <div className="flight-duration-field">
+                <span>Tiempo de vuelo</span>
+                <div className="operation-form-grid">
+                  <label>Horas<input type="number" min="0" step="1" value={operationEditDraft.flight_hours} onChange={(event) => setOperationEditDraft((current) => ({ ...current, flight_hours: event.target.value }))} /></label>
+                  <label>Minutos<input type="number" min="0" max="59" step="1" value={operationEditDraft.flight_minutes} onChange={(event) => setOperationEditDraft((current) => ({ ...current, flight_minutes: event.target.value }))} /></label>
+                </div>
+              </div>
+              <div className="operation-form-grid">
+                <label>Volumen (L/ha)<input type="number" min="0" step="any" value={operationEditDraft.volume_l_ha} onChange={(event) => setOperationEditDraft((current) => ({ ...current, volume_l_ha: event.target.value }))} /></label>
+                <label>Litros totales<input type="number" min="0" step="any" value={operationEditDraft.total_liters} onChange={(event) => setOperationEditDraft((current) => ({ ...current, total_liters: event.target.value }))} /></label>
+              </div>
+              <label>Mezcla<input value={operationEditDraft.mixture} onChange={(event) => setOperationEditDraft((current) => ({ ...current, mixture: event.target.value }))} /></label>
+              <div className="operation-form-grid">
+                <label>Área realizada (ha)<input type="number" min="0" step="any" value={operationEditDraft.area_ha} onChange={(event) => setOperationEditDraft((current) => ({ ...current, area_ha: event.target.value }))} /></label>
+                <label>Temperatura (°C)<input type="number" step="any" value={operationEditDraft.temperature_c} onChange={(event) => setOperationEditDraft((current) => ({ ...current, temperature_c: event.target.value }))} /></label>
+              </div>
+              <div className="operation-form-grid">
+                <label>Humedad relativa (%)<input type="number" min="0" max="100" step="any" value={operationEditDraft.relative_humidity} onChange={(event) => setOperationEditDraft((current) => ({ ...current, relative_humidity: event.target.value }))} /></label>
+                <label>KP<input type="number" min="0" step="any" value={operationEditDraft.kp} onChange={(event) => setOperationEditDraft((current) => ({ ...current, kp: event.target.value }))} /></label>
+              </div>
+              <div className="operation-form-grid">
+                <label>Velocidad (m/s)<input type="number" min="0" step="any" value={operationEditDraft.speed_ms} onChange={(event) => setOperationEditDraft((current) => ({ ...current, speed_ms: event.target.value }))} /></label>
+                <label>Altura promedio (m)<input type="number" min="0" step="any" value={operationEditDraft.average_altitude_m} onChange={(event) => setOperationEditDraft((current) => ({ ...current, average_altitude_m: event.target.value }))} /></label>
+              </div>
+              <div className="operation-form-grid">
+                <label>Supervisor<input maxLength={150} value={operationEditDraft.supervisor_name} onChange={(event) => setOperationEditDraft((current) => ({ ...current, supervisor_name: event.target.value }))} /></label>
+                <label>Equipador<input maxLength={150} value={operationEditDraft.equipper_name} onChange={(event) => setOperationEditDraft((current) => ({ ...current, equipper_name: event.target.value }))} /></label>
+              </div>
               <div className="operation-form-grid"><label>Municipio<input value={operationEditDraft.municipality} onChange={(event) => setOperationEditDraft((current) => ({ ...current, municipality: event.target.value }))} /></label><label>Ubicación en finca<input value={operationEditDraft.field_location} onChange={(event) => setOperationEditDraft((current) => ({ ...current, field_location: event.target.value }))} /></label></div>
               <label>Observaciones<textarea rows={3} value={operationEditDraft.notes} onChange={(event) => setOperationEditDraft((current) => ({ ...current, notes: event.target.value }))} /></label>
-              <p className="form-hint">La fecha, el estado y los registros de activos se conservan para mantener la trazabilidad.</p>
+              {error && <div className="inline-error" role="alert"><AlertTriangle size={16} />{error}</div>}
+              <p className="form-hint">El estado y los registros de activos se conservan para mantener la trazabilidad.</p>
               <div className="operation-form-footer"><button className="secondary-button" type="button" onClick={() => setEditingOperation(null)}>Cancelar</button><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar cambios'}</button></div>
             </form>
           </Modal>
