@@ -70,6 +70,14 @@ const navigation = [
 
 type FlightChartPoint = { day: string; [droneName: string]: string | number }
 
+type FlightActivity = {
+  logged_at: string
+  flight_hours: number
+  drone_asset_id: string
+}
+
+type FlightPeriod = '7d' | '30d' | '90d' | 'all'
+
 type DroneSeries = {
   id: string
   name: string
@@ -135,6 +143,17 @@ function shiftDateKey(dateKey: string, days: number) {
   const date = new Date(`${dateKey}T12:00:00Z`)
   date.setUTCDate(date.getUTCDate() + days)
   return date.toISOString().slice(0, 10)
+}
+
+function shiftMonthKey(monthKey: string, months: number) {
+  const date = new Date(`${monthKey}-01T12:00:00Z`)
+  date.setUTCMonth(date.getUTCMonth() + months)
+  return date.toISOString().slice(0, 7)
+}
+
+function flightPeriodLabel(period: FlightPeriod) {
+  if (period === 'all') return 'Todo el historial'
+  return `Últimos ${period.slice(0, -1)} días`
 }
 
 const initialStats: DashboardStats = {
@@ -460,7 +479,7 @@ function Workspace({ session }: { session: Session }) {
   const [stats, setStats] = useState(initialStats)
   const [loadingStats, setLoadingStats] = useState(true)
   const [statsError, setStatsError] = useState('')
-  const [flightData, setFlightData] = useState<FlightChartPoint[]>([])
+  const [flightData, setFlightData] = useState<FlightActivity[]>([])
   const [droneSeries, setDroneSeries] = useState<DroneSeries[]>([])
   const [flightHours, setFlightHours] = useState(0)
   const [fleet, setFleet] = useState<FleetDrone[]>([])
@@ -601,20 +620,13 @@ function Workspace({ session }: { session: Session }) {
         })
       }
 
-      const todayKey = getBogotaDateKey(new Date())
-      const startKey = shiftDateKey(todayKey, -6)
-      const endKey = shiftDateKey(todayKey, 1)
-      const start = new Date(`${startKey}T05:00:00.000Z`)
-      const end = new Date(`${endKey}T05:00:00.000Z`)
-      const flightLogs: Array<{ logged_at: string; flight_hours: number; drone_asset_id: string }> = []
+      const flightLogs: Array<{ operation_id: string; logged_at: string; flight_hours: number; drone_asset_id: string }> = []
       let offset = 0
       let flightError = ''
       while (true) {
         const { data, error } = await supabase
           .from('flight_logs')
-          .select('logged_at, flight_hours, drone_asset_id')
-          .gte('logged_at', start.toISOString())
-          .lt('logged_at', end.toISOString())
+          .select('operation_id, logged_at, flight_hours, drone_asset_id')
           .order('logged_at')
           .range(offset, offset + 999)
         if (error) {
@@ -626,45 +638,81 @@ function Workspace({ session }: { session: Session }) {
         offset += 1000
       }
 
-      if (flightError) {
-        if (active) setStatsError((current) => current ? `${current}; ${flightError}` : flightError)
-      } else if (flightLogs.length) {
-        const droneIds = [...new Set(flightLogs.map((log) => log.drone_asset_id))]
-        const { data: dronesData, error: droneNamesError } = await supabase
-          .from('assets')
-          .select('id, name')
-          .in('id', droneIds)
-        if (droneNamesError) {
-          if (active) setStatsError((current) => current ? `${current}; ${droneNamesError.message}` : droneNamesError.message)
-        } else if (active) {
-          const names = new Map((dronesData ?? []).map((drone) => [drone.id, drone.name]))
-          const series = droneIds.map((id, index) => ({
-            id,
-            name: names.get(id) ?? 'Dron',
-            color: droneColors[index % droneColors.length],
-          }))
-          const pointsByDate = new Map<string, FlightChartPoint>()
-          for (let dayOffset = 0; dayOffset < 7; dayOffset += 1) {
-            const key = shiftDateKey(startKey, dayOffset)
-            const date = new Date(`${key}T17:00:00.000Z`)
-            pointsByDate.set(key, {
-              day: new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', weekday: 'short' }).format(date).replace('.', ''),
-            })
-          }
-          for (const log of flightLogs) {
-            const key = getBogotaDateKey(new Date(log.logged_at))
-            const point = pointsByDate.get(key)
-            const name = names.get(log.drone_asset_id) ?? 'Dron'
-            if (point) point[name] = Number(point[name] ?? 0) + Number(log.flight_hours)
-          }
-          setFlightData([...pointsByDate.values()])
-          setDroneSeries(series)
-          setFlightHours(flightLogs.reduce((sum, log) => sum + Number(log.flight_hours), 0))
+      const operationFlights: Array<{
+        id: string
+        drone_asset_id: string
+        departure_at: string | null
+        created_at: string
+        flight_time_minutes: number
+      }> = []
+      offset = 0
+      while (!flightError) {
+        const { data, error } = await supabase
+          .from('operations')
+          .select('id, drone_asset_id, departure_at, created_at, flight_time_minutes')
+          .not('drone_asset_id', 'is', null)
+          .not('flight_time_minutes', 'is', null)
+          .neq('status', 'cancelled')
+          .order('created_at')
+          .range(offset, offset + 999)
+        if (error) {
+          flightError = error.message
+          break
         }
-      } else if (active) {
-        setFlightData([])
-        setDroneSeries([])
-        setFlightHours(0)
+        operationFlights.push(...(data ?? []))
+        if (!data || data.length < 1000) break
+        offset += 1000
+      }
+
+      if (flightError) {
+        if (active) {
+          setFlightData([])
+          setDroneSeries([])
+          setFlightHours(0)
+          setStatsError((current) => current ? `${current}; ${flightError}` : flightError)
+        }
+      } else {
+        const loggedOperations = new Set(flightLogs.map((log) => `${log.operation_id}:${log.drone_asset_id}`))
+        const activities: FlightActivity[] = [
+          ...flightLogs.map((log) => ({
+            logged_at: log.logged_at,
+            flight_hours: Number(log.flight_hours),
+            drone_asset_id: log.drone_asset_id,
+          })),
+          ...operationFlights.flatMap((operation) => loggedOperations.has(`${operation.id}:${operation.drone_asset_id}`)
+            ? []
+            : [{
+                logged_at: operation.departure_at ?? operation.created_at,
+                flight_hours: Number(operation.flight_time_minutes) / 60,
+                drone_asset_id: operation.drone_asset_id,
+              }]),
+        ]
+        const droneIds = [...new Set(activities.map((activity) => activity.drone_asset_id))]
+        if (droneIds.length === 0) {
+          if (active) {
+            setFlightData([])
+            setDroneSeries([])
+            setFlightHours(0)
+          }
+        } else {
+          const { data: dronesData, error: droneNamesError } = await supabase
+            .from('assets')
+            .select('id, name')
+            .in('id', droneIds)
+          if (droneNamesError) {
+            if (active) setStatsError((current) => current ? `${current}; ${droneNamesError.message}` : droneNamesError.message)
+          } else if (active) {
+            const names = new Map((dronesData ?? []).map((drone) => [drone.id, drone.name]))
+            const series = droneIds.map((id, index) => ({
+              id,
+              name: names.get(id) ?? 'Dron',
+              color: droneColors[index % droneColors.length],
+            }))
+            setFlightData(activities)
+            setDroneSeries(series)
+            setFlightHours(activities.reduce((sum, activity) => sum + activity.flight_hours, 0))
+          }
+        }
       }
       setLoadingStats(false)
     }
@@ -958,7 +1006,7 @@ function Dashboard({
   stats: DashboardStats
   loading: boolean
   error: string
-  flightData: FlightChartPoint[]
+  flightData: FlightActivity[]
   droneSeries: DroneSeries[]
   flightHours: number
   fleet: FleetDrone[]
@@ -969,7 +1017,57 @@ function Dashboard({
   onNavigate: (page: string) => void
   onRegisterPerson: () => void
 }) {
+  const [flightPeriod, setFlightPeriod] = useState<FlightPeriod>('all')
+  const [today] = useState(() => getBogotaDateKey(new Date()))
+  const flightChart = useMemo(() => {
+    const periodDays: Record<Exclude<FlightPeriod, 'all'>, number> = { '7d': 7, '30d': 30, '90d': 90 }
+    const startDay = flightPeriod === 'all' || flightData.length === 0
+      ? ''
+      : shiftDateKey(today, -(periodDays[flightPeriod] - 1))
+    const activities = flightData.filter((activity) =>
+      !startDay || getBogotaDateKey(new Date(activity.logged_at)) >= startDay,
+    )
+    const monthly = flightPeriod === 'all'
+    const firstActivityDay = activities
+      .map((activity) => getBogotaDateKey(new Date(activity.logged_at)))
+      .sort()[0]
+    const startKey = monthly
+      ? firstActivityDay?.slice(0, 7) ?? ''
+      : startDay
+    const endKey = monthly ? today.slice(0, 7) : today
+    const keys: string[] = []
+    if (startKey) {
+      let current = startKey
+      while (current <= endKey) {
+        keys.push(current)
+        current = monthly ? shiftMonthKey(current, 1) : shiftDateKey(current, 1)
+      }
+    }
+    const namesById = new Map(droneSeries.map((drone) => [drone.id, drone.name]))
+    const points = new Map(keys.map((key) => {
+      const date = new Date(`${key}${monthly ? '-01' : ''}T17:00:00.000Z`)
+      const label = monthly
+        ? new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', month: 'short', year: '2-digit' }).format(date).replace('.', '')
+        : new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', weekday: 'short', day: '2-digit' }).format(date).replace('.', '')
+      const point: FlightChartPoint = { day: label }
+      for (const drone of droneSeries) point[drone.name] = 0
+      return [key, point]
+    }))
+    for (const activity of activities) {
+      const day = getBogotaDateKey(new Date(activity.logged_at))
+      const key = monthly ? day.slice(0, 7) : day
+      const point = points.get(key)
+      const droneName = namesById.get(activity.drone_asset_id)
+      if (point && droneName) point[droneName] = Number(point[droneName] ?? 0) + activity.flight_hours
+    }
+    return {
+      data: [...points.values()],
+      hours: activities.reduce((sum, activity) => sum + activity.flight_hours, 0),
+      hasActivity: activities.length > 0,
+    }
+  }, [droneSeries, flightData, flightPeriod, today])
   const cards = [
+    { title: 'Horas de vuelo acumuladas', value: `${new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(flightHours)} h`, label: 'Total registrado en la flota', icon: Clock3, color: 'blue', target: 'Activos' },
     { title: 'Activos registrados', value: stats.assets, label: 'En el inventario central', icon: Boxes, color: 'blue', target: 'Activos' },
     { title: 'Drones', value: stats.drones, label: 'Registrados en la flota', icon: Drone, color: 'cyan', target: 'Activos' },
     { title: 'Operaciones activas', value: stats.activeOperations, label: 'En curso actualmente', icon: Plane, color: 'violet', target: 'Operaciones' },
@@ -1003,13 +1101,19 @@ function Dashboard({
       <section className="dashboard-grid">
         <article className="panel flight-panel">
           <div className="panel-heading">
-            <div><h2>Actividad de vuelo</h2><p>Horas registradas por dron · últimos 7 días</p></div>
-            <button className="panel-menu" aria-label="Más opciones">···</button>
+            <div><h2>Actividad de vuelo</h2><p>Horas de vuelo registradas por dron</p></div>
+            <div className="chart-range-controls" role="group" aria-label="Periodo de actividad de vuelo">
+              {(['7d', '30d', '90d', 'all'] as const).map((period) => (
+                <button key={period} type="button" aria-pressed={flightPeriod === period} className={flightPeriod === period ? 'is-selected' : ''} onClick={() => setFlightPeriod(period)}>
+                  {period === 'all' ? 'Todo' : `${period.slice(0, -1)} días`}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="chart-summary"><strong>{flightData.length ? `${flightHours.toFixed(1)} h` : '—'}</strong><span className="chart-period"><Clock3 size={14} /> {loading ? 'Cargando datos…' : flightData.length ? 'Horas registradas · últimos 7 días' : 'Sin registros de vuelo en el período'}</span></div>
+          <div className="chart-summary"><strong>{new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(flightChart.hours)} h</strong><span className="chart-period"><Clock3 size={14} /> {loading ? 'Cargando datos…' : flightChart.hasActivity ? flightPeriodLabel(flightPeriod) : 'Sin registros de vuelo en el período'}</span></div>
           <div className="chart-wrap">
             <Suspense fallback={<div className="chart-loading">Cargando gráfica…</div>}>
-              <FlightChart data={flightData} series={droneSeries} loading={loading} />
+              <FlightChart data={flightChart.data} series={droneSeries} loading={loading} />
             </Suspense>
           </div>
           <div className="chart-legend">{droneSeries.map((drone) => <span key={drone.id}><i style={{ backgroundColor: drone.color }} /> {drone.name}</span>)}<button onClick={() => onNavigate('Operaciones')}>Ver operaciones <ArrowUpRight size={14} /></button></div>

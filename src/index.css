@@ -1123,6 +1123,11 @@ button {
   box-shadow: 0 8px 25px rgba(0, 0, 0, 0.12);
 }
 
+.stat-card:first-child {
+  border-color: rgba(46, 139, 242, 0.32);
+  background: linear-gradient(145deg, rgba(39, 132, 245, 0.11), var(--surface) 72%);
+}
+
 .stat-top {
   display: flex;
   align-items: center;
@@ -1224,6 +1229,35 @@ button {
 
 .panel-heading p {
   font-size: 9px;
+}
+
+.chart-range-controls {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.chart-range-controls button {
+  min-height: 25px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.chart-range-controls button:hover,
+.chart-range-controls button.is-selected {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .panel-menu {
@@ -3063,6 +3097,8 @@ button {
   .chart-wrap { height: 170px; }
   .fleet-cards { margin-top: 15px; }
   .activity-panel .panel-heading { align-items: flex-start; }
+  .flight-panel > .panel-heading { flex-direction: column; }
+  .chart-range-controls { max-width: 100%; }
   .page-footer { flex-direction: column; gap: 6px; }
   .module-placeholder { min-height: 330px; padding: 23px; }
   .auth-shell { grid-template-columns: minmax(0, 1fr); }

@@ -74,6 +74,10 @@ const emptyDraft: AssetDraft = {
   battery_technical_notes: '',
 }
 
+function formatFlightHours(hours: number | null | undefined) {
+  return `${new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(hours ?? 0)} h`
+}
+
 export function AssetsPage({ userId }: { userId: string }) {
   const reduceMotion = useReducedMotion()
   const [assets, setAssets] = useState<AssetRow[]>([])
@@ -240,7 +244,57 @@ export function AssetsPage({ userId }: { userId: string }) {
       if (dronesResult.error || batteriesResult.error) {
         setLoadError(dronesResult.error?.message ?? batteriesResult.error?.message ?? 'No fue posible cargar los datos técnicos.')
       } else {
-        setDroneDetails(Object.fromEntries((dronesResult.data ?? []).map((detail) => [detail.asset_id, detail])))
+        const computedDroneDetails = new Map((dronesResult.data ?? []).map((detail) => [detail.asset_id, { ...detail }]))
+        const operationRows: Array<{ id: string; drone_asset_id: string | null; flight_time_minutes: number | null }> = []
+        let operationOffset = 0
+        while (droneIds.length && canReadAssignments) {
+          const { data, error: operationError } = await supabase.from('operations')
+            .select('id, drone_asset_id, flight_time_minutes')
+            .eq('org_id', membership.org_id)
+            .in('drone_asset_id', droneIds)
+            .not('flight_time_minutes', 'is', null)
+            .neq('status', 'cancelled')
+            .order('created_at')
+            .range(operationOffset, operationOffset + 999)
+          if (operationError) {
+            setLoadError(operationError.message)
+            setLoading(false)
+            return
+          }
+          operationRows.push(...(data ?? []))
+          if (!data || data.length < 1000) break
+          operationOffset += 1000
+        }
+        const operationIds = [...new Set(operationRows.map((operation) => operation.id))]
+        const loggedOperationDroneKeys = new Set<string>()
+        for (let offset = 0; offset < operationIds.length; offset += 100) {
+          const { data, error: flightLogError } = await supabase.from('flight_logs')
+            .select('operation_id, drone_asset_id')
+            .eq('org_id', membership.org_id)
+            .in('operation_id', operationIds.slice(offset, offset + 100))
+          if (flightLogError) {
+            setLoadError(flightLogError.message)
+            setLoading(false)
+            return
+          }
+          for (const flightLog of data ?? []) {
+            loggedOperationDroneKeys.add(`${flightLog.operation_id}:${flightLog.drone_asset_id}`)
+          }
+        }
+        for (const operation of operationRows) {
+          if (!operation.drone_asset_id || operation.flight_time_minutes === null
+            || loggedOperationDroneKeys.has(`${operation.id}:${operation.drone_asset_id}`)) continue
+          const details = computedDroneDetails.get(operation.drone_asset_id) ?? {
+            asset_id: operation.drone_asset_id,
+            total_flight_hours: null,
+            hours_since_maintenance: null,
+            last_maintenance_at: null,
+            next_maintenance_hours: null,
+          }
+          details.total_flight_hours = (details.total_flight_hours ?? 0) + Number(operation.flight_time_minutes) / 60
+          computedDroneDetails.set(operation.drone_asset_id, details)
+        }
+        setDroneDetails(Object.fromEntries(computedDroneDetails))
         setBatteryDetails(Object.fromEntries((batteriesResult.data ?? []).map((detail) => [detail.asset_id, detail])))
       }
     }
@@ -540,7 +594,7 @@ export function AssetsPage({ userId }: { userId: string }) {
                   <div className="asset-technical-summary asset-form-wide">
                     <CalendarDays size={16} />
                     <span>
-                      <strong>Horas acumuladas: {droneDetails[editingAsset.id]?.total_flight_hours ?? 'Sin registros'}</strong>
+                      <strong>Horas acumuladas: {droneDetails[editingAsset.id]?.total_flight_hours === null || droneDetails[editingAsset.id]?.total_flight_hours === undefined ? 'Sin registros' : formatFlightHours(droneDetails[editingAsset.id]?.total_flight_hours)}</strong>
                       <small>
                         Desde el último mantenimiento: {droneDetails[editingAsset.id]?.hours_since_maintenance ?? 'Sin registros'} h.
                         {droneDetails[editingAsset.id]?.last_maintenance_at ? ` Último mantenimiento: ${droneDetails[editingAsset.id].last_maintenance_at}.` : ''}
@@ -614,7 +668,7 @@ export function AssetsPage({ userId }: { userId: string }) {
                       : asset.asset_type_code === 'drone'
                         ? droneDetails[asset.id]?.total_flight_hours === null || droneDetails[asset.id]?.total_flight_hours === undefined
                           ? <span className="unknown-value">Horas pendientes</span>
-                          : `${droneDetails[asset.id].total_flight_hours} h`
+                          : formatFlightHours(droneDetails[asset.id]?.total_flight_hours)
                         : '—'}</td>
                     <td>{canManage ? (
                       <select className="asset-status-select" aria-label={`Cambiar estado de ${asset.name}`} value={asset.status} onChange={(event) => void handleStatusChange(asset.id, event.target.value)}>
@@ -640,7 +694,7 @@ export function AssetsPage({ userId }: { userId: string }) {
                     <span><small>Ubicación</small>{asset.location_id ? locations[asset.location_id] ?? 'No disponible' : 'Sin ubicación confirmada'}</span>
                     <span><small>Asignación actual</small>{assignmentSummary(asset)}</span>
                     {asset.asset_type_code === 'battery' && <span><small>Ciclos de carga</small>{batteryDetails[asset.id]?.charge_cycles ?? 'Sin registrar'}</span>}
-                    {asset.asset_type_code === 'drone' && <span><small>Horas de vuelo</small>{droneDetails[asset.id]?.total_flight_hours ?? 'Sin registros'}</span>}
+                    {asset.asset_type_code === 'drone' && <span><small>Horas de vuelo</small>{droneDetails[asset.id]?.total_flight_hours === null || droneDetails[asset.id]?.total_flight_hours === undefined ? 'Sin registros' : formatFlightHours(droneDetails[asset.id]?.total_flight_hours)}</span>}
                   </div>
                   {canManage ? (
                     <div className="asset-mobile-actions">
