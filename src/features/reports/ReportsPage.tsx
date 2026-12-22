@@ -143,17 +143,16 @@ function formatCurrency(value: number) {
   return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(value)
 }
 
-function maintenanceStatusLabel(status: MaintenanceReportRow['status']) {
+function maintenanceStatusLabel(status: MaintenanceReportRow['status'] | '') {
+  if (!status) return 'Todos'
   if (status === 'completed') return 'Finalizado'
   if (status === 'cancelled') return 'Cancelado'
   if (status === 'in_progress') return 'En progreso'
   return 'Abierto'
 }
 
-function escapeCsv(value: string | number | null) {
-  let text = String(value ?? '')
-  if (/^[\t\r\n ]*[=+\-@]/.test(text)) text = `'${text}`
-  return `"${text.replaceAll('"', '""')}"`
+function isMaintenanceStatus(status: string): status is MaintenanceReportRow['status'] {
+  return status === 'open' || status === 'in_progress' || status === 'completed' || status === 'cancelled'
 }
 
 export function ReportsPage() {
@@ -162,6 +161,7 @@ export function ReportsPage() {
   const [canRead, setCanRead] = useState(false)
   const [permissionChecked, setPermissionChecked] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [exportingPdf, setExportingPdf] = useState(false)
   const [error, setError] = useState('')
   const [flights, setFlights] = useState<ReportFlight[]>([])
   const [maintenanceRecords, setMaintenanceRecords] = useState<ReportMaintenance[]>([])
@@ -173,7 +173,7 @@ export function ReportsPage() {
   const [selectedFarm, setSelectedFarm] = useState('')
   const [selectedPilot, setSelectedPilot] = useState('')
   const [reportType, setReportType] = useState<ReportType>('flights')
-  const [maintenanceStatus, setMaintenanceStatus] = useState('')
+  const [maintenanceStatus, setMaintenanceStatus] = useState<MaintenanceReportRow['status'] | ''>('')
   const [trendMetric, setTrendMetric] = useState<TrendMetric>('primary')
 
   const loadReport = useCallback(async () => {
@@ -597,72 +597,169 @@ export function ReportsPage() {
     code: flight.drone_code,
   }])).values()]
 
-  function exportCsv() {
-    if (reportType === 'operations') {
-      const headers = ['Fecha', 'Operación', 'Duración (min)', 'Finca', 'Drones', 'Pilotos', 'Despegues', 'Tiempo de vuelo (min)', 'Área (ha)', 'Volumen (L/ha)', 'Litros totales', 'Mezcla', 'Temperatura (°C)', 'Humedad (%)', 'KP', 'Velocidad (m/s)', 'Altura promedio (m)', 'Supervisor', 'Equipador']
-      const lines = filteredActivityOperations.map((operation) => [
-        formatDate(operation.departure_at),
-        `Operación #${operation.operation_number}`,
-        operation.operation_duration_minutes,
-        operation.farm_name,
-        operation.drone_names.join(', '),
-        operation.pilot_names.join(', '),
-        operation.takeoff_count,
-        operation.flight_minutes,
-        operation.area_ha,
-        operation.volume_l_ha,
-        operation.total_liters,
-        operation.mixture,
-        operation.temperature_c,
-        operation.relative_humidity,
-        operation.kp,
-        operation.speed_ms,
-        operation.average_altitude_m,
-        operation.supervisor_name,
-        operation.equipper_name,
+  async function exportReportPdf() {
+    setExportingPdf(true)
+    setError('')
+    try {
+      const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable'),
       ])
-      downloadCsv(headers, lines, `sky-logic-fumigaciones-${startDate}-${endDate}.csv`)
-      return
-    }
-    if (reportType === 'maintenance') {
-      const headers = ['Fecha', 'Activo', 'Código', 'Tipo', 'Estado', 'Técnico', 'Empresa', 'Costo COP', 'Diagnóstico', 'Resultado']
-      const lines = filteredMaintenance.map((record) => [
-        formatDate(record.performed_at),
-        record.asset_name,
-        record.asset_code,
-        record.maintenance_type_name,
-        record.status,
-        record.technician_name,
-        record.external_company,
-        record.cost,
-        record.diagnosis,
-        record.outcome,
-      ])
-      downloadCsv(headers, lines, `sky-logic-mantenimientos-${startDate}-${endDate}.csv`)
-      return
-    }
-    const headers = ['Fecha y hora', 'Operación', 'Dron', 'Código', 'Finca', 'Horas de vuelo', 'Registrado por', 'Observaciones']
-    const lines = filteredFlights.map((flight) => [
-      formatDate(flight.logged_at),
-      flight.operation_number === null ? '' : `Operación #${flight.operation_number}`,
-      flight.drone_name,
-      flight.drone_code,
-      flight.farm_name,
-      Number(flight.flight_hours).toFixed(2),
-      flight.recorded_by_name,
-      flight.notes,
-    ])
-    downloadCsv(headers, lines, `sky-logic-vuelos-${startDate}-${endDate}.csv`)
-  }
+      const generatedAt = new Intl.DateTimeFormat('es-CO', {
+        dateStyle: 'long',
+        timeStyle: 'short',
+      }).format(new Date())
+      const filterLabels = reportType === 'flights'
+        ? [`Dron: ${droneOptions.find((drone) => drone.id === selectedDrone)?.name ?? 'Todos'}`]
+        : reportType === 'maintenance'
+          ? [`Estado: ${maintenanceStatusLabel(maintenanceStatus)}`]
+          : [
+            `Finca: ${activityFarmOptions.find((farm) => farm.id === selectedFarm)?.name ?? 'Todas'}`,
+            `Piloto: ${activityPilotOptions.find((pilot) => pilot.id === selectedPilot)?.name ?? 'Todos'}`,
+          ]
+      const metrics = reportType === 'flights'
+        ? [
+          { label: 'Registros de vuelo', value: String(filteredFlights.length) },
+          { label: 'Horas de vuelo', value: `${formatHours(totalHours)} h` },
+          { label: 'Drones utilizados', value: String(dronesUsed) },
+          { label: 'Fincas atendidas', value: String(farmsVisited) },
+        ]
+        : reportType === 'maintenance'
+          ? [
+            { label: 'Intervenciones', value: String(filteredMaintenance.length) },
+            { label: 'Abiertas o en progreso', value: String(openMaintenanceCount) },
+            { label: 'Finalizadas', value: String(completedMaintenanceCount) },
+            { label: 'Costo registrado', value: formatCurrency(maintenanceCost) },
+          ]
+          : [
+            { label: 'Operaciones', value: String(filteredActivityOperations.length) },
+            { label: 'Fincas atendidas', value: String(activityTotals.farmCount) },
+            { label: 'Área aplicada', value: `${formatNumber(activityTotals.area)} ha` },
+            { label: 'Litros utilizados', value: `${formatNumber(activityTotals.liters)} L` },
+          ]
+      const table = reportType === 'operations'
+        ? {
+          headers: ['Fecha', 'Operación', 'Finca', 'Pilotos', 'Drones', 'Despegues', 'Vuelo', 'Área', 'Litros', 'Mezcla'],
+          rows: filteredActivityOperations.map((operation) => [
+            formatDate(operation.departure_at),
+            `#${operation.operation_number}`,
+            operation.farm_name,
+            operation.pilot_names.join(', ') || '—',
+            operation.drone_names.join(', ') || '—',
+            String(operation.takeoff_count ?? '—'),
+            formatMinutes(operation.flight_minutes),
+            operation.area_ha === null ? '—' : `${formatNumber(operation.area_ha)} ha`,
+            operation.total_liters === null ? '—' : `${formatNumber(operation.total_liters)} L`,
+            operation.mixture || '—',
+          ]),
+        }
+        : reportType === 'maintenance'
+          ? {
+            headers: ['Fecha', 'Activo', 'Código', 'Intervención', 'Estado', 'Técnico', 'Costo', 'Diagnóstico / resultado'],
+            rows: filteredMaintenance.map((record) => [
+              formatDate(record.performed_at),
+              record.asset_name,
+              record.asset_code,
+              record.maintenance_type_name,
+              maintenanceStatusLabel(record.status),
+              record.technician_name,
+              record.cost === null ? 'Sin registrar' : formatCurrency(Number(record.cost)),
+              [record.diagnosis, record.outcome].filter(Boolean).join(' · ') || '—',
+            ]),
+          }
+          : {
+            headers: ['Fecha y hora', 'Operación', 'Dron', 'Código', 'Finca', 'Horas', 'Registrado por', 'Observaciones'],
+            rows: filteredFlights.map((flight) => [
+              formatDate(flight.logged_at),
+              flight.operation_number === null ? '—' : `#${flight.operation_number}`,
+              flight.drone_name,
+              flight.drone_code,
+              flight.farm_name,
+              `${formatHours(Number(flight.flight_hours))} h`,
+              flight.recorded_by_name,
+              flight.notes || '—',
+            ]),
+          }
+      const fileKey = reportType === 'operations' ? 'fumigaciones' : reportType === 'maintenance' ? 'mantenimientos' : 'vuelos'
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
+      doc.setProperties({
+        title: `Informe de ${reportTitle.toLocaleLowerCase('es-CO')} · Sky Logic`,
+        subject: `Reporte del ${startDate} al ${endDate}`,
+        author: 'Sky Logic',
+      })
+      doc.setFillColor(12, 27, 49)
+      doc.rect(0, 0, 297, 34, 'F')
+      doc.setTextColor(104, 176, 255)
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(10)
+      doc.text('SKY LOGIC', 15, 12)
+      doc.setTextColor(255, 255, 255)
+      doc.setFontSize(20)
+      doc.text(`Informe de ${reportTitle.toLocaleLowerCase('es-CO')}`, 15, 23)
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(8)
+      doc.text('Gestión de operaciones', 282, 13, { align: 'right' })
+      doc.text(`Generado el ${generatedAt}`, 282, 22, { align: 'right' })
 
-  function downloadCsv(headers: Array<string | number | null>, lines: Array<Array<string | number | null>>, fileName: string) {
-    const csv = `\uFEFF${[headers, ...lines].map((line) => line.map(escapeCsv).join(',')).join('\r\n')}`
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = fileName
-    anchor.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      metrics.forEach((metric, index) => {
+        const x = 15 + index * 67
+        doc.setFillColor(246, 249, 253)
+        doc.setDrawColor(224, 231, 239)
+        doc.roundedRect(x, 42, 63, 24, 2, 2, 'FD')
+        doc.setFillColor(49, 139, 240)
+        doc.roundedRect(x, 42, 2, 24, 1, 1, 'F')
+        doc.setTextColor(83, 96, 114)
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(7)
+        doc.text(metric.label, x + 6, 50)
+        doc.setTextColor(22, 38, 59)
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(12)
+        doc.text(metric.value, x + 6, 60)
+      })
+
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(8)
+      doc.setTextColor(83, 96, 114)
+      doc.text(`Periodo: ${startDate} — ${endDate}    ·    ${filterLabels.join('    ·    ')}`, 15, 74)
+      autoTable(doc, {
+        startY: 81,
+        margin: { top: 35, left: 12, right: 12, bottom: 14 },
+        head: [table.headers],
+        body: table.rows,
+        theme: 'grid',
+        headStyles: { fillColor: [20, 45, 76], textColor: [255, 255, 255], fontSize: 7 },
+        styles: { font: 'helvetica', fontSize: 7, cellPadding: 2, overflow: 'linebreak', textColor: [42, 54, 70] },
+        alternateRowStyles: { fillColor: [246, 249, 253] },
+        didDrawPage: () => {
+          doc.setFillColor(12, 27, 49)
+          doc.rect(0, 0, 297, 25, 'F')
+          doc.setTextColor(104, 176, 255)
+          doc.setFont('helvetica', 'bold')
+          doc.setFontSize(8)
+          doc.text(`SKY LOGIC · ${reportTitle.toLocaleUpperCase('es-CO')}`, 12, 9)
+          doc.setTextColor(255, 255, 255)
+          doc.setFontSize(12)
+          doc.text(`${startDate} — ${endDate}`, 12, 19)
+        },
+      })
+      const pageCount = doc.getNumberOfPages()
+      for (let page = 1; page <= pageCount; page += 1) {
+        doc.setPage(page)
+        doc.setDrawColor(220, 227, 236)
+        doc.line(12, 201, 285, 201)
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(7)
+        doc.setTextColor(110, 122, 138)
+        doc.text(`Sky Logic · Informe de ${reportTitle.toLocaleLowerCase('es-CO')} · ${generatedAt}`, 12, 206)
+        doc.text(`Página ${page} de ${pageCount}`, 285, 206, { align: 'right' })
+      }
+      doc.save(`sky-logic-${fileKey}-${startDate}-${endDate}.pdf`)
+    } catch (exportError) {
+      setError(`No se pudo generar el informe PDF: ${exportError instanceof Error ? exportError.message : String(exportError)}`)
+    } finally {
+      setExportingPdf(false)
+    }
   }
 
   const reportTitle = reportType === 'flights'
@@ -699,7 +796,10 @@ export function ReportsPage() {
           {reportType === 'flights' ? (
             <select aria-label="Filtrar por dron" value={selectedDrone} onChange={(event) => setSelectedDrone(event.target.value)}><option value="">Todos los drones</option>{droneOptions.map((drone) => <option key={drone.id} value={drone.id}>{drone.name} · {drone.code}</option>)}</select>
           ) : reportType === 'maintenance' ? (
-            <select aria-label="Filtrar por estado de mantenimiento" value={maintenanceStatus} onChange={(event) => setMaintenanceStatus(event.target.value)}>
+            <select aria-label="Filtrar por estado de mantenimiento" value={maintenanceStatus} onChange={(event) => {
+              const status = event.target.value
+              setMaintenanceStatus(status === '' ? '' : isMaintenanceStatus(status) ? status : '')
+            }}>
               <option value="">Todos los estados</option><option value="open">Abierto</option><option value="in_progress">En progreso</option><option value="completed">Finalizado</option><option value="cancelled">Cancelado</option>
             </select>
           ) : (
@@ -709,7 +809,7 @@ export function ReportsPage() {
             </>
           )}
           <button className="icon-button" type="button" aria-label="Actualizar reporte" onClick={() => void loadReport()} disabled={loading}><RefreshCw size={17} /></button>
-          <button className="primary-button" type="button" onClick={exportCsv} disabled={loading || !reportHasRecords}><Download size={15} /> Exportar CSV</button>
+          <button className="primary-button" type="button" onClick={() => void exportReportPdf()} disabled={loading || exportingPdf || !reportHasRecords}><Download size={15} /> {exportingPdf ? 'Generando PDF…' : 'Descargar informe'}</button>
         </div>
       </header>
       {error && <div className="inline-error" role="alert"><AlertTriangle size={16} />{error}</div>}
