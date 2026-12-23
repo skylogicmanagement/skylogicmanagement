@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 import { Activity, AlertTriangle, CalendarDays, Download, Droplets, Gauge, MapPin, Mountain, Plane, RefreshCw, Sprout, Thermometer, Timer, UsersRound, Wind } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { supabase } from '../../lib/supabase'
+import { ProjectionsPanel, type ProjectionOperation } from './ProjectionsPanel'
 import './reports.css'
 
 const ReportsCharts = lazy(() => import('./ReportsCharts'))
@@ -112,6 +113,14 @@ function shiftDateKey(value: string, days: number) {
   return date.toISOString().slice(0, 10)
 }
 
+function chunks<T>(values: T[], size: number) {
+  const result: T[][] = []
+  for (let index = 0; index < values.length; index += size) {
+    result.push(values.slice(index, index + size))
+  }
+  return result
+}
+
 function formatHours(value: number) {
   return new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
 }
@@ -166,6 +175,8 @@ export function ReportsPage() {
   const [flights, setFlights] = useState<ReportFlight[]>([])
   const [maintenanceRecords, setMaintenanceRecords] = useState<ReportMaintenance[]>([])
   const [activityOperations, setActivityOperations] = useState<ReportActivity[]>([])
+  const [projectionOperations, setProjectionOperations] = useState<ProjectionOperation[]>([])
+  const [projectionLoading, setProjectionLoading] = useState(false)
   const [todayDate] = useState(() => dateKey(new Date()))
   const [startDate, setStartDate] = useState(todayDate)
   const [endDate, setEndDate] = useState(todayDate)
@@ -173,6 +184,7 @@ export function ReportsPage() {
   const [selectedFarm, setSelectedFarm] = useState('')
   const [selectedPilot, setSelectedPilot] = useState('')
   const [reportType, setReportType] = useState<ReportType>('flights')
+  const [activeView, setActiveView] = useState<'reports' | 'projections'>('reports')
   const [maintenanceStatus, setMaintenanceStatus] = useState<MaintenanceReportRow['status'] | ''>('')
   const [trendMetric, setTrendMetric] = useState<TrendMetric>('primary')
 
@@ -431,6 +443,80 @@ export function ReportsPage() {
     }))
     setLoading(false)
   }, [canRead, endDate, orgId, startDate, todayDate])
+
+  const loadProjectionHistory = useCallback(async () => {
+    if (!supabase || !orgId) return
+    const client = supabase
+    setProjectionLoading(true)
+    const operationRows: Array<{
+      id: string
+      status: string
+      farm_id: string
+      departure_at: string
+      drone_asset_id: string | null
+      pilot_id: string | null
+      flight_time_minutes: number | null
+      area_ha: number | null
+      total_liters: number | null
+      takeoff_count: number | null
+    }> = []
+    let offset = 0
+    while (true) {
+      const { data, error: operationError } = await client.from('operations')
+        .select('id, status, farm_id, departure_at, drone_asset_id, pilot_id, flight_time_minutes, area_ha, total_liters, takeoff_count')
+        .eq('org_id', orgId)
+        .neq('status', 'cancelled')
+        .not('departure_at', 'is', null)
+        .lt('departure_at', new Date(`${shiftDateKey(todayDate, 1)}T05:00:00.000Z`).toISOString())
+        .order('departure_at')
+        .order('id')
+        .range(offset, offset + 999)
+      if (operationError) {
+        setError(`No se pudo cargar el historial para proyecciones: ${operationError.message}`)
+        setProjectionLoading(false)
+        return
+      }
+      operationRows.push(...(data ?? []))
+      if (!data || data.length < 1000) break
+      offset += 1000
+    }
+
+    const droneIds = [...new Set(operationRows.flatMap((operation) => operation.drone_asset_id ? [operation.drone_asset_id] : []))]
+    const farmIds = [...new Set(operationRows.map((operation) => operation.farm_id))]
+    const pilotIds = [...new Set(operationRows.flatMap((operation) => operation.pilot_id ? [operation.pilot_id] : []))]
+    const [assetBatches, farmBatches, pilotBatches] = await Promise.all([
+      Promise.all(chunks(droneIds, 100).map((ids) =>
+        client.from('assets').select('id, name').eq('org_id', orgId).in('id', ids))),
+      Promise.all(chunks(farmIds, 100).map((ids) =>
+        client.from('farms').select('id, name').eq('org_id', orgId).in('id', ids))),
+      Promise.all(chunks(pilotIds, 100).map((ids) =>
+        client.from('pilots').select('id, full_name').eq('org_id', orgId).in('id', ids))),
+    ])
+    const lookupError = assetBatches.find((batch) => batch.error)?.error
+      ?? farmBatches.find((batch) => batch.error)?.error
+      ?? pilotBatches.find((batch) => batch.error)?.error
+    if (lookupError) {
+      setError(`No se pudieron cargar los nombres para proyecciones: ${lookupError.message}`)
+      setProjectionLoading(false)
+      return
+    }
+    const droneNames = new Map(assetBatches.flatMap((batch) => batch.data ?? []).map((asset) => [asset.id, asset.name]))
+    const farmNames = new Map(farmBatches.flatMap((batch) => batch.data ?? []).map((farm) => [farm.id, farm.name]))
+    const pilotNames = new Map(pilotBatches.flatMap((batch) => batch.data ?? []).map((pilot) => [pilot.id, pilot.full_name]))
+    setProjectionOperations(operationRows.map((operation) => ({
+      ...operation,
+      farm_name: farmNames.get(operation.farm_id) ?? 'Finca',
+      drone_name: operation.drone_asset_id ? droneNames.get(operation.drone_asset_id) ?? 'Dron' : 'Sin dron',
+      pilot_name: operation.pilot_id ? pilotNames.get(operation.pilot_id) ?? 'Piloto' : 'Sin piloto',
+    })))
+    setProjectionLoading(false)
+  }, [orgId, todayDate])
+
+  useEffect(() => {
+    if (!canRead || !orgId) return
+    const task = window.setTimeout(() => void loadProjectionHistory(), 0)
+    return () => window.clearTimeout(task)
+  }, [canRead, loadProjectionHistory, orgId])
 
   useEffect(() => {
     const task = window.setTimeout(() => void loadReport(), 0)
@@ -774,10 +860,20 @@ export function ReportsPage() {
   return (
     <motion.section className="reports-page" initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
       <div className="reports-tabs" role="tablist" aria-label="Tipo de reporte">
-        <button type="button" role="tab" aria-selected={reportType === 'flights'} className={reportType === 'flights' ? 'is-selected' : ''} onClick={() => setReportType('flights')}>Horas de vuelo</button>
-        <button type="button" role="tab" aria-selected={reportType === 'maintenance'} className={reportType === 'maintenance' ? 'is-selected' : ''} onClick={() => setReportType('maintenance')}>Mantenimientos</button>
-        <button type="button" role="tab" aria-selected={reportType === 'operations'} className={reportType === 'operations' ? 'is-selected' : ''} onClick={() => setReportType('operations')}>Fumigaciones</button>
+      <button type="button" role="tab" aria-selected={activeView === 'reports' && reportType === 'flights'} className={activeView === 'reports' && reportType === 'flights' ? 'is-selected' : ''} onClick={() => { setActiveView('reports'); setReportType('flights') }}>Horas de vuelo</button>
+      <button type="button" role="tab" aria-selected={activeView === 'reports' && reportType === 'maintenance'} className={activeView === 'reports' && reportType === 'maintenance' ? 'is-selected' : ''} onClick={() => { setActiveView('reports'); setReportType('maintenance') }}>Mantenimientos</button>
+      <button type="button" role="tab" aria-selected={activeView === 'reports' && reportType === 'operations'} className={activeView === 'reports' && reportType === 'operations' ? 'is-selected' : ''} onClick={() => { setActiveView('reports'); setReportType('operations') }}>Fumigaciones</button>
+      <button type="button" role="tab" aria-selected={activeView === 'projections'} className={activeView === 'projections' ? 'is-selected' : ''} onClick={() => setActiveView('projections')}>Proyecciones</button>
       </div>
+    {error && <div className="inline-error" role="alert"><AlertTriangle size={16} />{error}</div>}
+    {activeView === 'projections' ? (
+      <ProjectionsPanel
+        operations={projectionOperations}
+        loading={projectionLoading}
+        todayDate={todayDate}
+        onRefresh={() => void loadProjectionHistory()}
+      />
+    ) : <>
       <header className="reports-toolbar">
         <div><strong>{reportTitle}</strong><span>{reportDescription}</span></div>
         <div className="reports-controls">
@@ -802,7 +898,6 @@ export function ReportsPage() {
           <button className="primary-button" type="button" onClick={() => void exportReportPdf()} disabled={loading || exportingPdf || !reportHasRecords}><Download size={15} /> {exportingPdf ? 'Generando PDF…' : 'Descargar informe'}</button>
         </div>
       </header>
-      {error && <div className="inline-error" role="alert"><AlertTriangle size={16} />{error}</div>}
       <div className="reports-stats">
         {reportType === 'flights' ? <>
           <article><span><Activity size={17} /></span><div><strong>{loading ? '…' : formatHours(totalHours)} h</strong><small>Horas de vuelo</small></div></article>
@@ -948,6 +1043,7 @@ export function ReportsPage() {
           </table>
         </div>}
       </section>
+      </>}
     </motion.section>
   )
 }
