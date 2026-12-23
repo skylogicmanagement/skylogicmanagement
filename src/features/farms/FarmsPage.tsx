@@ -175,15 +175,9 @@ export function FarmsPage({ userId }: { userId: string }) {
   }, [operations])
   const hourStats = useMemo(() => {
     const totals = new Map<string, number>()
-    const operationDroneKeys = new Set<string>()
     for (const operation of operations) {
       if (operation.status === 'cancelled' || operation.flight_time_minutes === null) continue
       totals.set(operation.farm_id, (totals.get(operation.farm_id) ?? 0) + Number(operation.flight_time_minutes) / 60)
-      if (operation.drone_asset_id) operationDroneKeys.add(`${operation.id}:${operation.drone_asset_id}`)
-    }
-    for (const log of flightLogs) {
-      if (operationDroneKeys.has(`${log.operation_id}:${log.drone_asset_id}`)) continue
-      totals.set(log.farm_id, (totals.get(log.farm_id) ?? 0) + Number(log.flight_hours))
     }
     return totals
   }, [flightLogs, operations])

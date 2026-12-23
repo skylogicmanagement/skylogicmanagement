@@ -245,55 +245,6 @@ export function AssetsPage({ userId }: { userId: string }) {
         setLoadError(dronesResult.error?.message ?? batteriesResult.error?.message ?? 'No fue posible cargar los datos técnicos.')
       } else {
         const computedDroneDetails = new Map((dronesResult.data ?? []).map((detail) => [detail.asset_id, { ...detail }]))
-        const operationRows: Array<{ id: string; drone_asset_id: string | null; flight_time_minutes: number | null }> = []
-        let operationOffset = 0
-        while (droneIds.length && canReadAssignments) {
-          const { data, error: operationError } = await supabase.from('operations')
-            .select('id, drone_asset_id, flight_time_minutes')
-            .eq('org_id', membership.org_id)
-            .in('drone_asset_id', droneIds)
-            .not('flight_time_minutes', 'is', null)
-            .neq('status', 'cancelled')
-            .order('created_at')
-            .range(operationOffset, operationOffset + 999)
-          if (operationError) {
-            setLoadError(operationError.message)
-            setLoading(false)
-            return
-          }
-          operationRows.push(...(data ?? []))
-          if (!data || data.length < 1000) break
-          operationOffset += 1000
-        }
-        const operationIds = [...new Set(operationRows.map((operation) => operation.id))]
-        const loggedOperationDroneKeys = new Set<string>()
-        for (let offset = 0; offset < operationIds.length; offset += 100) {
-          const { data, error: flightLogError } = await supabase.from('flight_logs')
-            .select('operation_id, drone_asset_id')
-            .eq('org_id', membership.org_id)
-            .in('operation_id', operationIds.slice(offset, offset + 100))
-          if (flightLogError) {
-            setLoadError(flightLogError.message)
-            setLoading(false)
-            return
-          }
-          for (const flightLog of data ?? []) {
-            loggedOperationDroneKeys.add(`${flightLog.operation_id}:${flightLog.drone_asset_id}`)
-          }
-        }
-        for (const operation of operationRows) {
-          if (!operation.drone_asset_id || operation.flight_time_minutes === null
-            || loggedOperationDroneKeys.has(`${operation.id}:${operation.drone_asset_id}`)) continue
-          const details = computedDroneDetails.get(operation.drone_asset_id) ?? {
-            asset_id: operation.drone_asset_id,
-            total_flight_hours: null,
-            hours_since_maintenance: null,
-            last_maintenance_at: null,
-            next_maintenance_hours: null,
-          }
-          details.total_flight_hours = (details.total_flight_hours ?? 0) + Number(operation.flight_time_minutes) / 60
-          computedDroneDetails.set(operation.drone_asset_id, details)
-        }
         setDroneDetails(Object.fromEntries(computedDroneDetails))
         setBatteryDetails(Object.fromEntries((batteriesResult.data ?? []).map((detail) => [detail.asset_id, detail])))
       }

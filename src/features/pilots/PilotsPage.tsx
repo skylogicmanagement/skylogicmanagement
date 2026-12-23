@@ -69,7 +69,7 @@ export function PilotsPage({ userId }: { userId: string }) {
     }
 
     setOrgId(membership.org_id)
-    const [pilotsResult, manageResult, operationsResult, assignmentsResult, flightsResult, farmsResult, dronesResult] = await Promise.all([
+    const [pilotsResult, manageResult, operationsResult, assignmentsResult, farmsResult, dronesResult] = await Promise.all([
       supabase.from('pilots')
         .select('id, full_name, phone, license_number, notes, active, created_at')
         .eq('org_id', membership.org_id)
@@ -79,7 +79,7 @@ export function PilotsPage({ userId }: { userId: string }) {
         permission: 'operations.manage',
       }),
       supabase.from('operations')
-        .select('id, operation_number, status, farm_id')
+        .select('id, operation_number, status, farm_id, drone_asset_id, pilot_id, departure_at, flight_time_minutes')
         .eq('org_id', membership.org_id)
         .order('id')
         .range(0, 999),
@@ -90,12 +90,6 @@ export function PilotsPage({ userId }: { userId: string }) {
         .order('operation_id')
         .order('asset_id')
         .range(0, 999),
-      supabase.from('flight_logs')
-        .select('id, operation_id, drone_asset_id, logged_at, flight_hours')
-        .eq('org_id', membership.org_id)
-        .order('logged_at', { ascending: false })
-        .order('id')
-        .range(0, 999),
       supabase.from('farms')
         .select('id, name')
         .eq('org_id', membership.org_id),
@@ -105,14 +99,14 @@ export function PilotsPage({ userId }: { userId: string }) {
         .eq('asset_type_code', 'drone'),
     ])
     const error = pilotsResult.error ?? manageResult.error ?? operationsResult.error
-      ?? assignmentsResult.error ?? flightsResult.error ?? farmsResult.error ?? dronesResult.error
+      ?? assignmentsResult.error ?? farmsResult.error ?? dronesResult.error
     if (error) {
       setLoadError(error.message)
     } else {
       const operationRows = [...(operationsResult.data ?? [])]
       for (let offset = operationRows.length; operationRows.length > 0 && operationRows.length % 1000 === 0; offset += 1000) {
         const { data, error: pageError } = await supabase.from('operations')
-          .select('id, operation_number, status, farm_id')
+          .select('id, operation_number, status, farm_id, drone_asset_id, pilot_id, departure_at, flight_time_minutes')
           .eq('org_id', membership.org_id)
           .order('id')
           .range(offset, offset + 999)
@@ -143,28 +137,10 @@ export function PilotsPage({ userId }: { userId: string }) {
         if (!data || data.length < 1000) break
       }
 
-      const flightRows = [...(flightsResult.data ?? [])]
-      for (let offset = flightRows.length; flightRows.length > 0 && flightRows.length % 1000 === 0; offset += 1000) {
-        const { data, error: pageError } = await supabase.from('flight_logs')
-          .select('id, operation_id, drone_asset_id, logged_at, flight_hours')
-          .eq('org_id', membership.org_id)
-          .order('logged_at', { ascending: false })
-          .order('id')
-          .range(offset, offset + 999)
-        if (pageError) {
-          setLoadError(pageError.message)
-          setLoading(false)
-          return
-        }
-        flightRows.push(...(data ?? []))
-        if (!data || data.length < 1000) break
-      }
-
       const pilotRows = pilotsResult.data ?? []
       const operationById = new Map(operationRows.map((operation) => [operation.id, operation]))
       const farmNames = new Map((farmsResult.data ?? []).map((farm) => [farm.id, farm.name]))
       const droneNames = new Map((dronesResult.data ?? []).map((drone) => [drone.id, drone.name]))
-      const assignmentByOperationDrone = new Map(assignmentRows.map((assignment) => [`${assignment.operation_id}:${assignment.asset_id}`, assignment]))
       const summaries: Record<string, PilotSummary> = Object.fromEntries(pilotRows.map((pilot) => [pilot.id, {
         operationCount: 0,
         flightCount: 0,
@@ -186,24 +162,31 @@ export function PilotsPage({ userId }: { userId: string }) {
           }
         }
       }
-      for (const flight of flightRows) {
-        const assignment = assignmentByOperationDrone.get(`${flight.operation_id}:${flight.drone_asset_id}`)
-        const operation = operationById.get(flight.operation_id)
-        if (!assignment?.pilot_id || !operation) continue
-        const summary = summaries[assignment.pilot_id]
-        if (!summary) continue
-        const hours = Number(flight.flight_hours)
-        summary.flightCount += 1
-        summary.totalHours += hours
-        summary.lastFlightAt ??= flight.logged_at
-        summary.flights.push({
-          id: flight.id,
-          operationNumber: operation.operation_number,
-          farmName: farmNames.get(operation.farm_id) ?? 'Finca sin nombre',
-          droneName: droneNames.get(flight.drone_asset_id) ?? 'Dron',
-          loggedAt: flight.logged_at,
-          hours,
-        })
+      for (const operation of operationRows) {
+        if (operation.status === 'cancelled' || operation.flight_time_minutes === null) continue
+        const pilotIds = [...new Set([
+          ...(operation.pilot_id ? [operation.pilot_id] : []),
+          ...assignmentRows
+            .filter((assignment) => assignment.operation_id === operation.id)
+            .map((assignment) => assignment.pilot_id)
+            .filter((pilotId): pilotId is string => Boolean(pilotId)),
+        ])]
+        const hours = Number(operation.flight_time_minutes) / 60
+        for (const pilotId of pilotIds) {
+          const summary = summaries[pilotId]
+          if (!summary) continue
+          summary.flightCount += 1
+          summary.totalHours += hours
+          summary.lastFlightAt ??= operation.departure_at
+          summary.flights.push({
+            id: operation.id,
+            operationNumber: operation.operation_number,
+            farmName: farmNames.get(operation.farm_id) ?? 'Finca sin nombre',
+            droneName: operation.drone_asset_id ? droneNames.get(operation.drone_asset_id) ?? 'Dron' : 'Dron',
+            loggedAt: operation.departure_at ?? '',
+            hours,
+          })
+        }
       }
       setPilots(pilotRows)
       setPilotSummaries(summaries)

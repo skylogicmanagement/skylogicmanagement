@@ -367,13 +367,6 @@ export function ReportsPage() {
       current.push(asset)
       operationAssets.set(asset.operation_id, current)
     }
-    const legacyFlightMinutes = new Map<string, number>()
-    for (const row of rows) {
-      legacyFlightMinutes.set(row.operation_id, (legacyFlightMinutes.get(row.operation_id) ?? 0) + Math.round(Number(row.flight_hours) * 60))
-    }
-    const operationsWithFlightTime = new Set(activityRows
-      .filter((row) => row.flight_time_minutes !== null && row.drone_asset_id)
-      .map((row) => row.id))
     const operationFlightRows: FlightReportRow[] = activityRows.flatMap((row) => {
       if (row.flight_time_minutes === null || !row.drone_asset_id || !row.departure_at) return []
       return [{
@@ -387,10 +380,7 @@ export function ReportsPage() {
         notes: null,
       }]
     })
-    const flightRows = [
-      ...rows.filter((row) => !operationsWithFlightTime.has(row.operation_id)),
-      ...operationFlightRows,
-    ]
+    const flightRows = operationFlightRows
     setFlights(flightRows.map((row) => {
       const drone = assets.get(row.drone_asset_id)
       return {
@@ -434,7 +424,7 @@ export function ReportsPage() {
         drone_names: droneAssetIds.map((id) => assets.get(id)?.name ?? 'Dron'),
         pilot_ids: pilotIds,
         pilot_names: pilotIds.map((id) => pilots.get(id) ?? 'Piloto'),
-        flight_minutes: row.flight_time_minutes ?? legacyFlightMinutes.get(row.id) ?? 0,
+        flight_minutes: row.flight_time_minutes ?? 0,
         operation_duration_minutes: elapsedMinutes(row.departure_at, row.operation_ended_at ?? row.returned_at),
         is_fumigation: droneAssetIds.length > 0 && row.status !== 'cancelled',
       }]

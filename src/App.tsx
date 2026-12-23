@@ -620,24 +620,6 @@ function Workspace({ session }: { session: Session }) {
         })
       }
 
-      const flightLogs: Array<{ operation_id: string; logged_at: string; flight_hours: number; drone_asset_id: string }> = []
-      let offset = 0
-      let flightError = ''
-      while (true) {
-        const { data, error } = await supabase
-          .from('flight_logs')
-          .select('operation_id, logged_at, flight_hours, drone_asset_id')
-          .order('logged_at')
-          .range(offset, offset + 999)
-        if (error) {
-          flightError = error.message
-          break
-        }
-        flightLogs.push(...(data ?? []))
-        if (!data || data.length < 1000) break
-        offset += 1000
-      }
-
       const operationFlights: Array<{
         id: string
         drone_asset_id: string
@@ -645,8 +627,9 @@ function Workspace({ session }: { session: Session }) {
         created_at: string
         flight_time_minutes: number
       }> = []
-      offset = 0
-      while (!flightError) {
+      let offset = 0
+      let operationError = ''
+      while (true) {
         const { data, error } = await supabase
           .from('operations')
           .select('id, drone_asset_id, departure_at, created_at, flight_time_minutes')
@@ -656,7 +639,7 @@ function Workspace({ session }: { session: Session }) {
           .order('created_at')
           .range(offset, offset + 999)
         if (error) {
-          flightError = error.message
+          operationError = error.message
           break
         }
         operationFlights.push(...(data ?? []))
@@ -664,29 +647,19 @@ function Workspace({ session }: { session: Session }) {
         offset += 1000
       }
 
-      if (flightError) {
+      if (operationError) {
         if (active) {
           setFlightData([])
           setDroneSeries([])
           setFlightHours(0)
-          setStatsError((current) => current ? `${current}; ${flightError}` : flightError)
+          setStatsError((current) => current ? `${current}; ${operationError}` : operationError)
         }
       } else {
-        const loggedOperations = new Set(flightLogs.map((log) => `${log.operation_id}:${log.drone_asset_id}`))
-        const activities: FlightActivity[] = [
-          ...flightLogs.map((log) => ({
-            logged_at: log.logged_at,
-            flight_hours: Number(log.flight_hours),
-            drone_asset_id: log.drone_asset_id,
-          })),
-          ...operationFlights.flatMap((operation) => loggedOperations.has(`${operation.id}:${operation.drone_asset_id}`)
-            ? []
-            : [{
-                logged_at: operation.departure_at ?? operation.created_at,
-                flight_hours: Number(operation.flight_time_minutes) / 60,
-                drone_asset_id: operation.drone_asset_id,
-              }]),
-        ]
+        const activities: FlightActivity[] = operationFlights.map((operation) => ({
+          logged_at: operation.departure_at ?? operation.created_at,
+          flight_hours: Number(operation.flight_time_minutes) / 60,
+          drone_asset_id: operation.drone_asset_id,
+        }))
         const droneIds = [...new Set(activities.map((activity) => activity.drone_asset_id))]
         if (droneIds.length === 0) {
           if (active) {
