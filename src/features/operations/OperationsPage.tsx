@@ -489,14 +489,17 @@ export function OperationsPage({ userId }: { userId: string }) {
     }
     return grouped
   }, [flightSegments])
-  const sortedOperations = useMemo(() => [...operations].sort((a, b) => {
-    const aDate = Date.parse(a.departure_at ?? a.created_at)
-    const bDate = Date.parse(b.departure_at ?? b.created_at)
-    const dateDifference = dateOrder === 'newest' ? bDate - aDate : aDate - bDate
-    if (dateDifference !== 0) return dateDifference
-    const createdDifference = Date.parse(a.created_at) - Date.parse(b.created_at)
-    return dateOrder === 'newest' ? -createdDifference : createdDifference
-  }), [dateOrder, operations])
+  const sortedOperations = useMemo(() => operations
+    .map((operation) => ({
+      operation,
+      day: operationDateKey(operation.departure_at ?? operation.created_at),
+    }))
+    .sort((a, b) => {
+      const dayDifference = a.day.localeCompare(b.day)
+      if (dayDifference !== 0) return dateOrder === 'newest' ? -dayDifference : dayDifference
+      return a.operation.operation_number - b.operation.operation_number
+    })
+    .map(({ operation }) => operation), [dateOrder, operations])
   const visibleOperations = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
     return sortedOperations.filter((operation) => {
