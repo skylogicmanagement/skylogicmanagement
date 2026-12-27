@@ -33,6 +33,70 @@
   font-size: 9px;
 }
 
+.battery-stats-panel {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.battery-stats-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.battery-stats-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.battery-stats-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.battery-stats-heading > strong {
+  color: #f0a27c;
+  font-size: 9px;
+}
+
+.battery-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 8px;
+}
+
+.battery-stat-card {
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.battery-stat-card strong {
+  color: var(--text);
+  font-size: 9px;
+}
+
+.battery-stat-low {
+  border-color: rgba(240, 104, 104, 0.35);
+}
+
+.battery-level-low {
+  color: #ff9a91 !important;
+  font-weight: 650;
+}
+
 .operations-actions {
   display: flex;
   align-items: center;
@@ -525,6 +589,167 @@
   font-size: 9px;
 }
 
+.operation-segment-list {
+  display: grid;
+  gap: 7px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.operation-segment-list > strong {
+  color: var(--text);
+  font-size: 9px;
+}
+
+.operation-segment-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.operation-segment-list > div > span:first-child {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.excel-import-modal {
+  width: min(100%, 900px);
+}
+
+.excel-import-explanation {
+  margin: -4px 0 12px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.excel-file-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 1px dashed rgba(89, 166, 255, 0.45);
+  border-radius: 8px;
+  background: rgba(39, 132, 245, 0.06);
+  color: #70b6ff;
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.excel-file-picker span {
+  flex: 1;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.excel-file-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.excel-import-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.excel-import-summary strong {
+  color: var(--text);
+}
+
+.excel-aircraft-mappings {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 11px;
+  border: 1px solid rgba(231, 167, 73, 0.25);
+  border-radius: 8px;
+}
+
+.excel-aircraft-mappings > strong {
+  color: #e6bd78;
+  font-size: 9px;
+}
+
+.excel-aircraft-mappings > label {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.7fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  font-size: 9px;
+}
+
+.excel-aircraft-mappings select {
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+}
+
+.excel-battery-warning {
+  margin-top: 12px;
+}
+
+.excel-import-preview {
+  max-height: 260px;
+  margin-top: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.excel-import-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text);
+  font-size: 8px;
+}
+
+.excel-import-preview th,
+.excel-import-preview td {
+  max-width: 260px;
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.excel-import-preview th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.excel-import-preview td:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.excel-import-preview .form-hint {
+  display: block;
+  padding: 8px;
+}
+
 .asset-checklist {
   display: grid;
   gap: 9px;
@@ -745,6 +970,10 @@
   .people-fields-grid,
   .asset-checklist-grid,
   .pilot-assignment-list > label {
+    grid-template-columns: 1fr;
+  }
+
+  .excel-aircraft-mappings > label {
     grid-template-columns: 1fr;
   }
 }

@@ -14,6 +14,7 @@ type Farm = {
   contact_name: string | null
   phone: string | null
   notes: string | null
+  total_area_ha: number | null
   active: boolean
 }
 type FarmOperation = {
@@ -33,6 +34,7 @@ type FarmDraft = {
   contact_name: string
   phone: string
   notes: string
+  total_area_ha: string
 }
 
 const emptyDraft: FarmDraft = {
@@ -44,6 +46,7 @@ const emptyDraft: FarmDraft = {
   contact_name: '',
   phone: '',
   notes: '',
+  total_area_ha: '',
 }
 
 function formatHours(hours: number) {
@@ -89,7 +92,7 @@ export function FarmsPage({ userId }: { userId: string }) {
     setOrgId(membership.org_id)
     const [farmsResult, operationsResult, manageResult] = await Promise.all([
       supabase.from('farms')
-        .select('id, name, municipality, department, address, owner_or_customer, contact_name, phone, notes, active')
+        .select('id, name, municipality, department, address, owner_or_customer, contact_name, phone, notes, total_area_ha, active')
         .eq('org_id', membership.org_id)
         .order('name'),
       supabase.from('operations')
@@ -179,6 +182,7 @@ export function FarmsPage({ userId }: { userId: string }) {
       contact_name: farm.contact_name ?? '',
       phone: farm.phone ?? '',
       notes: farm.notes ?? '',
+      total_area_ha: farm.total_area_ha === null ? '' : String(farm.total_area_ha),
     })
     setError('')
     setFormOpen(true)
@@ -199,6 +203,7 @@ export function FarmsPage({ userId }: { userId: string }) {
       contact_name: draft.contact_name.trim() || null,
       phone: draft.phone.trim() || null,
       notes: draft.notes.trim() || null,
+      total_area_ha: draft.total_area_ha === '' ? null : Number(draft.total_area_ha),
     }
     const result = editing
       ? await supabase.from('farms').update(values).eq('id', editing.id).eq('org_id', orgId).select('id').maybeSingle()
@@ -259,6 +264,7 @@ export function FarmsPage({ userId }: { userId: string }) {
                 <div className="farm-stat-grid"><div><strong>{stats.count}</strong><span>operaciones</span></div><div><strong>{formatHours(hourStats.get(farm.id) ?? 0)}</strong><span>horas de vuelo</span></div></div>
                 <div className="farm-card-meta"><span>Última salida</span><strong>{formatDate(stats.lastDate)}</strong></div>
                 {farm.owner_or_customer && <div className="farm-card-meta"><span>Cliente / propietario</span><strong>{farm.owner_or_customer}</strong></div>}
+                {farm.total_area_ha !== null && <div className="farm-card-meta"><span>Área de la finca</span><strong>{farm.total_area_ha} ha</strong></div>}
                 {farm.address && <div className="farm-card-meta"><span>Dirección</span><strong>{farm.address}</strong></div>}
                 {farm.notes && <p className="farm-notes">{farm.notes}</p>}
                 {canManage && <div className="farm-card-actions"><button className="farm-edit-button" type="button" onClick={() => openEdit(farm)}><Pencil size={14} /> Editar finca</button><button className={farm.active ? 'farm-deactivate-button' : 'farm-reactivate-button'} type="button" onClick={() => void toggleActive(farm)}>{farm.active ? 'Desactivar' : 'Reactivar'}</button></div>}
@@ -277,6 +283,7 @@ export function FarmsPage({ userId }: { userId: string }) {
               <div className="farm-modal-heading"><div><span className="eyebrow">GESTIÓN DE FINCAS</span><h2 id="farm-form-title">{editing ? 'Editar finca' : 'Registrar finca'}</h2></div><button className="icon-button" type="button" aria-label="Cerrar formulario" onClick={() => setFormOpen(false)} disabled={saving}><X size={18} /></button></div>
               <form className="farm-form" onSubmit={(event) => void saveFarm(event)}>
                 <label>Nombre de la finca<input autoFocus required maxLength={120} value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} /></label>
+                <label>Área total de la finca (ha)<input type="number" min="0" step="any" value={draft.total_area_ha} onChange={(event) => setDraft((current) => ({ ...current, total_area_ha: event.target.value }))} /></label>
                 <div className="farm-form-grid"><label>Municipio<input maxLength={100} value={draft.municipality ?? ''} onChange={(event) => setDraft((current) => ({ ...current, municipality: event.target.value }))} /></label><label>Departamento<input maxLength={100} value={draft.department ?? ''} onChange={(event) => setDraft((current) => ({ ...current, department: event.target.value }))} /></label></div>
                 <label>Dirección o ubicación<input maxLength={240} value={draft.address ?? ''} onChange={(event) => setDraft((current) => ({ ...current, address: event.target.value }))} /></label>
                 <div className="farm-form-grid"><label>Cliente / propietario<input maxLength={160} value={draft.owner_or_customer ?? ''} onChange={(event) => setDraft((current) => ({ ...current, owner_or_customer: event.target.value }))} /></label><label>Persona de contacto<input maxLength={120} value={draft.contact_name ?? ''} onChange={(event) => setDraft((current) => ({ ...current, contact_name: event.target.value }))} /></label></div>

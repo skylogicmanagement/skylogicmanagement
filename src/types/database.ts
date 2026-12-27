@@ -5,6 +5,8 @@ type Table<Row, Insert, Update = Partial<Row>> = {
   Relationships: []
 }
 
+type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]
+
 type AssetRow = {
   id: string
   org_id: string
@@ -43,14 +45,20 @@ type OperationRow = {
   departure_at: string | null
   returned_at: string | null
   operation_ended_at: string | null
+  task_type: string | null
   drone_asset_id: string | null
   pilot_id: string | null
   takeoff_count: number | null
   flight_time_minutes: number | null
+  flight_time_seconds: number | null
   volume_l_ha: number | null
   total_liters: number | null
   mixture: string | null
   area_ha: number | null
+  area_mu: number | null
+  total_amount: number | null
+  amount_unit: string | null
+  usage_per_mu: number | null
   temperature_c: number | null
   relative_humidity: number | null
   kp: number | null
@@ -178,6 +186,7 @@ export interface Database {
           contact_name: string | null
           phone: string | null
           notes: string | null
+          total_area_ha: number | null
           active: boolean
           created_at: string
         },
@@ -191,6 +200,7 @@ export interface Database {
           contact_name?: string | null
           phone?: string | null
           notes?: string | null
+          total_area_ha?: number | null
           active?: boolean
         }
       >
@@ -198,6 +208,36 @@ export interface Database {
         OperationRow,
         Pick<OperationRow, 'org_id' | 'farm_id'> &
           Partial<Omit<OperationRow, 'id' | 'operation_number' | 'org_id' | 'farm_id' | 'created_by' | 'created_at'>>
+      >
+      operation_flight_segments: Table<
+        {
+          id: string
+          org_id: string
+          operation_id: string
+          segment_number: number
+          drone_asset_id: string | null
+          pilot_id: string | null
+          battery_asset_id: string | null
+          started_at: string
+          ended_at: string
+          flight_time_seconds: number
+          task_type: string | null
+          area_mu: number | null
+          total_amount: number | null
+          amount_unit: string | null
+          usage_per_mu: number | null
+          battery_start_level: number | null
+          battery_end_level: number | null
+          battery_serial_number: string | null
+          speed_ms: number | null
+          height_m: number | null
+          row_spacing: number | null
+          body_code: string | null
+          plot_id: string | null
+          created_at: string
+        },
+        never,
+        never
       >
       operation_statuses: Table<
         { org_id: string; code: string; name: string; active: boolean },
@@ -553,6 +593,26 @@ export interface Database {
           p_equipper_name?: string | null
         }
         Returns: string
+      }
+      import_excel_operations: {
+        Args: {
+          p_org_id: string
+          p_import_hash: string
+          p_source_filename: string
+          p_operations: Json
+        }
+        Returns: number
+      }
+      get_battery_operation_stats: {
+        Args: { p_org_id: string }
+        Returns: Array<{
+          battery_asset_id: string
+          battery_name: string
+          battery_serial_number: string | null
+          flight_hours: number
+          last_battery_level: number | null
+          last_flight_at: string | null
+        }>
       }
       set_operation_drone_pilot: {
         Args: {

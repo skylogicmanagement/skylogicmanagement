@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Check, ChevronDown, Clock3, MapPin, Plus, RefreshCw, Trash2, Truck, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Clock3, FileSpreadsheet, MapPin, RefreshCw, Trash2, Truck, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { supabase } from '../../lib/supabase'
+import { ExcelOperationsImport } from './ExcelOperationsImport'
 import './operations.css'
 
 type Farm = { id: string; name: string; municipality: string | null; active: boolean }
@@ -19,14 +20,20 @@ type Operation = {
   departure_at: string | null
   returned_at: string | null
   operation_ended_at: string | null
+  task_type: string | null
   drone_asset_id: string | null
   pilot_id: string | null
   takeoff_count: number | null
   flight_time_minutes: number | null
+  flight_time_seconds: number | null
   volume_l_ha: number | null
   total_liters: number | null
   mixture: string | null
   area_ha: number | null
+  area_mu: number | null
+  total_amount: number | null
+  amount_unit: string | null
+  usage_per_mu: number | null
   temperature_c: number | null
   relative_humidity: number | null
   kp: number | null
@@ -95,6 +102,34 @@ type OperationAsset = {
 }
 
 type OperationAssetView = OperationAsset & { asset: Asset | null; pilot: Pilot | null }
+type BatteryStat = {
+  battery_asset_id: string
+  battery_name: string
+  battery_serial_number: string | null
+  flight_hours: number
+  last_battery_level: number | null
+  last_flight_at: string | null
+}
+type FlightSegmentRecord = {
+  id: string
+  operation_id: string
+  segment_number: number
+  drone_asset_id: string | null
+  pilot_id: string | null
+  flight_time_seconds: number
+  battery_serial_number: string | null
+  battery_start_level: number | null
+  battery_end_level: number | null
+  area_mu: number | null
+  total_amount: number | null
+  amount_unit: string | null
+  usage_per_mu: number | null
+  speed_ms: number | null
+  height_m: number | null
+  row_spacing: number | null
+  body_code: string | null
+  plot_id: string | null
+}
 
 const returnConditions = [
   { code: 'good', label: 'En buen estado' },
@@ -119,6 +154,11 @@ function formatDuration(minutes: number) {
   const hours = Math.floor(minutes / 60)
   const remainingMinutes = minutes % 60
   return `${hours} h ${remainingMinutes} min`
+}
+
+function formatDurationSeconds(seconds: number) {
+  const minutes = Math.floor(seconds / 60)
+  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`
 }
 
 function optionalNumber(value: string) {
@@ -177,6 +217,8 @@ export function OperationsPage({ userId }: { userId: string }) {
   const [orgId, setOrgId] = useState('')
   const [operations, setOperations] = useState<Operation[]>([])
   const [operationAssets, setOperationAssets] = useState<OperationAssetView[]>([])
+  const [flightSegments, setFlightSegments] = useState<FlightSegmentRecord[]>([])
+  const [batteryStats, setBatteryStats] = useState<BatteryStat[]>([])
   const [farms, setFarms] = useState<Farm[]>([])
   const [assets, setAssets] = useState<Asset[]>([])
   const [relatedAssetsById, setRelatedAssetsById] = useState<Record<string, Asset>>({})
@@ -193,7 +235,7 @@ export function OperationsPage({ userId }: { userId: string }) {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [dateOrder, setDateOrder] = useState<'newest' | 'oldest'>('newest')
-  const [createOpen, setCreateOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [farmOpen, setFarmOpen] = useState(false)
   const [returning, setReturning] = useState<OperationAssetView | null>(null)
   const [editingOperation, setEditingOperation] = useState<Operation | null>(null)
@@ -201,27 +243,6 @@ export function OperationsPage({ userId }: { userId: string }) {
   const [assigningPilotAssetId, setAssigningPilotAssetId] = useState('')
   const [profileName, setProfileName] = useState('')
   const [needsProfile, setNeedsProfile] = useState(false)
-  const [draft, setDraft] = useState({
-    farm_id: '',
-    drone_asset_id: '',
-    pilot_id: '',
-    started_at: localDateTimeValue(),
-    ended_at: '',
-    takeoff_count: '',
-    flight_hours: '',
-    flight_minutes: '',
-    volume_l_ha: '',
-    total_liters: '',
-    mixture: '',
-    area_ha: '',
-    temperature_c: '',
-    relative_humidity: '',
-    kp: '',
-    speed_ms: '',
-    average_altitude_m: '',
-    supervisor_name: '',
-    equipper_name: '',
-  })
   const [farmDraft, setFarmDraft] = useState({ name: '', municipality: '' })
   const [returnDraft, setReturnDraft] = useState({
     condition: 'good',
@@ -258,11 +279,11 @@ export function OperationsPage({ userId }: { userId: string }) {
 
     const currentOrgId = membership.org_id
     setOrgId(currentOrgId)
-    const [operationsResult, farmsResult, assetsResult, membershipsResult, profilesResult, pilotsResult, locationsResult, permissionResult, busyPilotsResult] =
+    const [operationsResult, farmsResult, assetsResult, membershipsResult, profilesResult, pilotsResult, locationsResult, permissionResult, busyPilotsResult, batteryStatsResult] =
       await Promise.all([
         supabase
           .from('operations')
-          .select('id, operation_number, status, farm_id, municipality, field_location, departure_at, returned_at, operation_ended_at, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, volume_l_ha, total_liters, mixture, area_ha, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name, created_at, notes')
+          .select('id, operation_number, status, farm_id, municipality, field_location, departure_at, returned_at, operation_ended_at, task_type, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, flight_time_seconds, volume_l_ha, total_liters, mixture, area_ha, area_mu, total_amount, amount_unit, usage_per_mu, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name, created_at, notes')
           .eq('org_id', currentOrgId)
           .order('departure_at', { ascending: false, nullsFirst: false })
           .order('created_at', { ascending: false })
@@ -308,6 +329,7 @@ export function OperationsPage({ userId }: { userId: string }) {
           .eq('org_id', currentOrgId)
           .is('returned_at', null)
           .not('pilot_id', 'is', null),
+        supabase.rpc('get_battery_operation_stats', { p_org_id: currentOrgId }),
       ])
 
     const firstError = operationsResult.error
@@ -319,6 +341,7 @@ export function OperationsPage({ userId }: { userId: string }) {
       ?? locationsResult.error
       ?? permissionResult.error
       ?? busyPilotsResult.error
+      ?? batteryStatsResult.error
     if (firstError) {
       setError(firstError.message)
       setLoading(false)
@@ -335,7 +358,7 @@ export function OperationsPage({ userId }: { userId: string }) {
     let operationOffset = operationRows.length
     while (hasMoreOperations) {
       const { data, error: operationPageError } = await supabase.from('operations')
-        .select('id, operation_number, status, farm_id, municipality, field_location, departure_at, returned_at, operation_ended_at, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, volume_l_ha, total_liters, mixture, area_ha, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name, created_at, notes')
+        .select('id, operation_number, status, farm_id, municipality, field_location, departure_at, returned_at, operation_ended_at, task_type, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, flight_time_seconds, volume_l_ha, total_liters, mixture, area_ha, area_mu, total_amount, amount_unit, usage_per_mu, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name, created_at, notes')
         .eq('org_id', currentOrgId)
         .order('departure_at', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
@@ -364,10 +387,32 @@ export function OperationsPage({ userId }: { userId: string }) {
       return
     }
 
+    const segmentRows: FlightSegmentRecord[] = []
+    let segmentOffset = 0
+    let hasMoreSegments = operationIds.length > 0
+    while (hasMoreSegments) {
+      const { data, error: segmentError } = await supabase.from('operation_flight_segments')
+        .select('id, operation_id, segment_number, drone_asset_id, pilot_id, flight_time_seconds, battery_serial_number, battery_start_level, battery_end_level, area_mu, total_amount, amount_unit, usage_per_mu, speed_ms, height_m, row_spacing, body_code, plot_id')
+        .eq('org_id', currentOrgId)
+        .in('operation_id', operationIds)
+        .order('operation_id')
+        .order('segment_number')
+        .range(segmentOffset, segmentOffset + 999)
+      if (segmentError) {
+        setError(segmentError.message)
+        setLoading(false)
+        return
+      }
+      segmentRows.push(...(data ?? []))
+      hasMoreSegments = data?.length === 1000
+      segmentOffset += 1000
+    }
+
     const assetRows = openAssetsResult.data ?? []
     const assetIds = [...new Set([
       ...assetRows.map(({ asset_id }) => asset_id),
       ...operationRows.map(({ drone_asset_id }) => drone_asset_id).filter((id): id is string => Boolean(id)),
+      ...segmentRows.map(({ drone_asset_id }) => drone_asset_id).filter((id): id is string => Boolean(id)),
     ])]
     const relatedAssetsResult = assetIds.length
       ? await supabase
@@ -387,6 +432,8 @@ export function OperationsPage({ userId }: { userId: string }) {
     const pilotRows = pilotsResult.data ?? []
     const pilotById = new Map(pilotRows.map((pilot) => [pilot.id, pilot]))
     setOperations(operationRows)
+    setFlightSegments(segmentRows)
+    setBatteryStats(batteryStatsResult.data ?? [])
     setOperationAssets(assetRows.map((row) => ({
       ...row,
       asset: assetById.get(row.asset_id) ?? null,
@@ -415,6 +462,7 @@ export function OperationsPage({ userId }: { userId: string }) {
     const channel = client
       .channel(`operations-${orgId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'operations', filter: `org_id=eq.${orgId}` }, () => void loadData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'operation_flight_segments', filter: `org_id=eq.${orgId}` }, () => void loadData())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'operation_assets', filter: `org_id=eq.${orgId}` }, () => void loadData())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'assets', filter: `org_id=eq.${orgId}` }, () => void loadData())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pilots', filter: `org_id=eq.${orgId}` }, () => void loadData())
@@ -438,6 +486,15 @@ export function OperationsPage({ userId }: { userId: string }) {
     }
     return grouped
   }, [operationAssets])
+  const segmentsByOperation = useMemo(() => {
+    const grouped = new Map<string, FlightSegmentRecord[]>()
+    for (const segment of flightSegments) {
+      const current = grouped.get(segment.operation_id) ?? []
+      current.push(segment)
+      grouped.set(segment.operation_id, current)
+    }
+    return grouped
+  }, [flightSegments])
   const sortedOperations = useMemo(() => [...operations].sort((a, b) => {
     const aDate = Date.parse(a.departure_at ?? a.created_at)
     const bDate = Date.parse(b.departure_at ?? b.created_at)
@@ -490,87 +547,19 @@ export function OperationsPage({ userId }: { userId: string }) {
     if (!supabase || !orgId) return
     setSaving(true)
     setError('')
-    const { data, error: createError } = await supabase
+    const { error: createError } = await supabase
       .from('farms')
       .insert({
         org_id: orgId,
         name: farmDraft.name.trim(),
         municipality: farmDraft.municipality.trim() || null,
       })
-      .select('id')
-      .single()
     if (createError) {
       setError(createError.message)
     } else {
       setFarmDraft({ name: '', municipality: '' })
       setFarmOpen(false)
-      setDraft((current) => ({ ...current, farm_id: data.id }))
       setNotice('Finca registrada.')
-      await loadData()
-    }
-    setSaving(false)
-  }
-
-  async function createOperation(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!supabase || !orgId) return
-    const duration = elapsedMinutes(draft.started_at, draft.ended_at)
-    if (duration === null) {
-      setError('La hora de fin debe ser igual o posterior a la hora de inicio.')
-      return
-    }
-    setSaving(true)
-    setError('')
-    setNotice('')
-    const { error: createError } = await supabase.rpc('create_operation_log', {
-      p_org_id: orgId,
-      p_farm_id: draft.farm_id,
-      p_drone_asset_id: draft.drone_asset_id,
-      p_pilot_id: draft.pilot_id,
-      p_started_at: new Date(draft.started_at).toISOString(),
-      p_ended_at: new Date(draft.ended_at).toISOString(),
-      p_takeoff_count: optionalNumber(draft.takeoff_count),
-      p_flight_time_minutes: draft.flight_hours === '' && draft.flight_minutes === ''
-        ? null
-        : (Number(draft.flight_hours || 0) * 60) + Number(draft.flight_minutes || 0),
-      p_volume_l_ha: optionalNumber(draft.volume_l_ha),
-      p_total_liters: optionalNumber(draft.total_liters),
-      p_mixture: draft.mixture.trim() || null,
-      p_area_ha: optionalNumber(draft.area_ha),
-      p_temperature_c: optionalNumber(draft.temperature_c),
-      p_relative_humidity: optionalNumber(draft.relative_humidity),
-      p_kp: optionalNumber(draft.kp),
-      p_speed_ms: optionalNumber(draft.speed_ms),
-      p_average_altitude_m: optionalNumber(draft.average_altitude_m),
-      p_supervisor_name: draft.supervisor_name.trim() || null,
-      p_equipper_name: draft.equipper_name.trim() || null,
-    })
-    if (createError) {
-      setError(createError.message)
-    } else {
-      setCreateOpen(false)
-      setDraft({
-        farm_id: '',
-        drone_asset_id: '',
-        pilot_id: '',
-        started_at: localDateTimeValue(),
-        ended_at: '',
-        takeoff_count: '',
-        flight_hours: '',
-        flight_minutes: '',
-        volume_l_ha: '',
-        total_liters: '',
-        mixture: '',
-        area_ha: '',
-        temperature_c: '',
-        relative_humidity: '',
-        kp: '',
-        speed_ms: '',
-        average_altitude_m: '',
-        supervisor_name: '',
-        equipper_name: '',
-      })
-      setNotice('Registro de operación guardado.')
       await loadData()
     }
     setSaving(false)
@@ -634,6 +623,9 @@ export function OperationsPage({ userId }: { userId: string }) {
     setSaving(true)
     setError('')
     setNotice('')
+    const updatedFlightMinutes = operationEditDraft.flight_hours === '' && operationEditDraft.flight_minutes === ''
+      ? null
+      : (Number(operationEditDraft.flight_hours || 0) * 60) + Number(operationEditDraft.flight_minutes || 0)
     const { data, error: updateError } = await supabase.from('operations').update({
       farm_id: operationEditDraft.farm_id,
       drone_asset_id: operationEditDraft.drone_asset_id || null,
@@ -643,9 +635,10 @@ export function OperationsPage({ userId }: { userId: string }) {
         : operationEditDraft.started_at ? new Date(operationEditDraft.started_at).toISOString() : null,
       operation_ended_at: operationEditDraft.ended_at ? new Date(operationEditDraft.ended_at).toISOString() : null,
       takeoff_count: optionalNumber(operationEditDraft.takeoff_count),
-      flight_time_minutes: operationEditDraft.flight_hours === '' && operationEditDraft.flight_minutes === ''
-        ? null
-        : (Number(operationEditDraft.flight_hours || 0) * 60) + Number(operationEditDraft.flight_minutes || 0),
+      flight_time_minutes: updatedFlightMinutes,
+      flight_time_seconds: updatedFlightMinutes === editingOperation.flight_time_minutes
+        ? editingOperation.flight_time_seconds
+        : updatedFlightMinutes === null ? null : updatedFlightMinutes * 60,
       volume_l_ha: optionalNumber(operationEditDraft.volume_l_ha),
       total_liters: optionalNumber(operationEditDraft.total_liters),
       mixture: operationEditDraft.mixture.trim() || null,
@@ -728,8 +721,8 @@ export function OperationsPage({ userId }: { userId: string }) {
           </button>
           {canManage && (
             <>
+              <button className="primary-button" type="button" onClick={() => setImportOpen(true)}><FileSpreadsheet size={16} /> Importar Excel</button>
               <button className="secondary-button" type="button" onClick={() => setFarmOpen(true)}><MapPin size={16} /> Nueva finca</button>
-              <button className="primary-button" type="button" onClick={() => setCreateOpen(true)}><Plus size={16} /> Nueva operación</button>
             </>
           )}
         </div>
@@ -737,6 +730,31 @@ export function OperationsPage({ userId }: { userId: string }) {
 
       {error && <div className="inline-error" role="alert"><AlertTriangle size={17} />{error}</div>}
       {notice && <div className="inline-success" role="status"><Check size={16} />{notice}</div>}
+
+      {batteryStats.length > 0 && (
+        <section className="battery-stats-panel" aria-label="Estadísticas de baterías">
+          <div className="battery-stats-heading">
+            <div><h2>Seguimiento de baterías</h2><p>Horas de vuelo acumuladas y último nivel registrado por batería.</p></div>
+            <strong>{batteryStats.filter((battery) => battery.last_battery_level !== null && battery.last_battery_level < 20).length} alerta(s) bajo 20%</strong>
+          </div>
+          <div className="battery-stats-grid">
+            {batteryStats.map((battery) => {
+              const isLow = battery.last_battery_level !== null && battery.last_battery_level < 20
+              return (
+                <article className={`battery-stat-card${isLow ? ' battery-stat-low' : ''}`} key={battery.battery_asset_id}>
+                  <strong>{battery.battery_name}</strong>
+                  {battery.battery_serial_number && <span>SN: {battery.battery_serial_number}</span>}
+                  <span>{Number(battery.flight_hours).toFixed(2)} h de vuelo</span>
+                  <span className={isLow ? 'battery-level-low' : ''}>
+                    {battery.last_battery_level === null ? 'Nivel sin registrar' : `Último nivel: ${battery.last_battery_level}%`}
+                  </span>
+                  {isLow && <span className="battery-level-low">Alerta: cargar antes del próximo vuelo</span>}
+                </article>
+              )
+            })}
+          </div>
+        </section>
+      )}
 
       {needsProfile && (
         <form className="profile-setup-card" onSubmit={(event) => void saveProfile(event)}>
@@ -758,6 +776,7 @@ export function OperationsPage({ userId }: { userId: string }) {
         <div className="operations-list">
           {visibleOperations.map((operation, index) => {
             const listedAssets = assetsByOperation.get(operation.id) ?? []
+            const segments = segmentsByOperation.get(operation.id) ?? []
             const returnedCount = listedAssets.filter((asset) => asset.returned_at).length
             const isOpen = operation.status !== 'completed' && operation.status !== 'cancelled'
             return (
@@ -830,11 +849,17 @@ export function OperationsPage({ userId }: { userId: string }) {
                     </div>
                   )}
                 </div>
-                {operation.drone_asset_id && (
+                {(operation.drone_asset_id || segments.length > 0) && (
                   <dl className="operation-record-details">
                     <div><dt>Duración</dt><dd>{operation.departure_at && operation.operation_ended_at ? formatDuration(elapsedMinutes(operation.departure_at, operation.operation_ended_at) ?? 0) : '—'}</dd></div>
                     {operation.takeoff_count !== null && <div><dt>Despegues</dt><dd>{operation.takeoff_count}</dd></div>}
-                    {operation.flight_time_minutes !== null && <div><dt>Tiempo de vuelo</dt><dd>{formatDuration(operation.flight_time_minutes)}</dd></div>}
+                    {operation.flight_time_seconds !== null
+                      ? <div><dt>Tiempo de vuelo</dt><dd>{formatDurationSeconds(operation.flight_time_seconds)}</dd></div>
+                      : operation.flight_time_minutes !== null && <div><dt>Tiempo de vuelo</dt><dd>{formatDuration(operation.flight_time_minutes)}</dd></div>}
+                    {operation.task_type && <div><dt>Tipo de tarea</dt><dd>{operation.task_type}</dd></div>}
+                    {operation.area_mu !== null && <div><dt>Área fumigada</dt><dd>{operation.area_mu} Mu</dd></div>}
+                    {operation.total_amount !== null && <div><dt>Cantidad aplicada</dt><dd>{operation.total_amount} {operation.amount_unit ?? 'L/Kg'}</dd></div>}
+                    {operation.usage_per_mu !== null && <div><dt>Uso por Mu</dt><dd>{operation.usage_per_mu} L/Kg/Mu</dd></div>}
                     {operation.volume_l_ha !== null && <div><dt>Volumen</dt><dd>{operation.volume_l_ha} L/ha</dd></div>}
                     {operation.total_liters !== null && <div><dt>Litros totales</dt><dd>{operation.total_liters} L</dd></div>}
                     {operation.mixture && <div><dt>Mezcla</dt><dd>{operation.mixture}</dd></div>}
@@ -848,8 +873,32 @@ export function OperationsPage({ userId }: { userId: string }) {
                     {operation.equipper_name && <div><dt>Equipador</dt><dd>{operation.equipper_name}</dd></div>}
                   </dl>
                 )}
+                {segments.length > 0 && (
+                  <div className="operation-segment-list">
+                    <strong>Tramos importados</strong>
+                    {segments.map((segment) => (
+                      <div key={segment.id}>
+                        <span>Tramo {segment.segment_number}</span>
+                        <span>{formatDurationSeconds(segment.flight_time_seconds)}</span>
+                        {segment.drone_asset_id && <span>Dron {relatedAssetsById[segment.drone_asset_id]?.name ?? 'Registrado'}</span>}
+                        {segment.pilot_id && <span>Piloto {pilots.find((pilot) => pilot.id === segment.pilot_id)?.full_name ?? 'Registrado'}</span>}
+                        {segment.battery_serial_number && <span>Batería {segment.battery_serial_number}</span>}
+                        {segment.battery_start_level !== null && <span>Batería al inicio {segment.battery_start_level}%</span>}
+                        {segment.battery_end_level !== null && <span className={segment.battery_end_level < 20 ? 'battery-level-low' : ''}>Batería al finalizar {segment.battery_end_level}%</span>}
+                        {segment.area_mu !== null && <span>{segment.area_mu} Mu</span>}
+                        {segment.total_amount !== null && <span>{segment.total_amount} {segment.amount_unit ?? 'L/Kg'}</span>}
+                        {segment.usage_per_mu !== null && <span>{segment.usage_per_mu} L/Kg/Mu</span>}
+                        {segment.speed_ms !== null && <span>Velocidad {segment.speed_ms} m/s</span>}
+                        {segment.height_m !== null && <span>Altura {segment.height_m} m</span>}
+                        {segment.row_spacing !== null && <span>Row Spacing {segment.row_spacing}</span>}
+                        {segment.body_code && <span>Body Code: {segment.body_code}</span>}
+                        {segment.plot_id && <span>Plot ID: {segment.plot_id}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="operation-card-footer">
-                  <span>{operation.drone_asset_id ? 'Registro de operación' : `${returnedCount} de ${listedAssets.length} activos recibidos`}</span>
+                  <span>{segments.length ? 'Operación importada desde Excel' : operation.drone_asset_id ? 'Registro de operación' : `${returnedCount} de ${listedAssets.length} activos recibidos`}</span>
                   {(operation.operation_ended_at ?? operation.returned_at) && <span>Finalizó {formatDate(operation.operation_ended_at ?? operation.returned_at)}</span>}
                 </div>
                 {!isOpen && <span className="sr-only">Operación cerrada</span>}
@@ -860,55 +909,6 @@ export function OperationsPage({ userId }: { userId: string }) {
       )}
 
       <AnimatePresence>
-        {createOpen && (
-          <Modal title="Registrar operación" onClose={() => setCreateOpen(false)}>
-            <form className="operation-form" onSubmit={(event) => void createOperation(event)}>
-              <label>Finca<select required value={draft.farm_id} onChange={(event) => setDraft((current) => ({ ...current, farm_id: event.target.value }))}><option value="">Selecciona una finca</option>{farms.filter((farm) => farm.active).map((farm) => <option key={farm.id} value={farm.id}>{farm.name}{farm.municipality ? ` · ${farm.municipality}` : ''}</option>)}</select></label>
-              <div className="operation-form-grid">
-                <label>Dron<select required value={draft.drone_asset_id} onChange={(event) => setDraft((current) => ({ ...current, drone_asset_id: event.target.value }))}><option value="">Selecciona un dron</option>{drones.map((drone) => <option key={drone.id} value={drone.id}>{drone.name} · {drone.internal_code}</option>)}</select></label>
-                <label>Piloto<select required value={draft.pilot_id} onChange={(event) => setDraft((current) => ({ ...current, pilot_id: event.target.value }))}><option value="">Selecciona un piloto</option>{activePilots.map((pilot) => <option key={pilot.id} value={pilot.id}>{pilot.full_name}</option>)}</select></label>
-              </div>
-              <div className="operation-form-grid">
-                <label>Inicio de la operación<input type="datetime-local" required value={draft.started_at} onChange={(event) => setDraft((current) => ({ ...current, started_at: event.target.value }))} /></label>
-                <label>Fin de la operación<input type="datetime-local" required min={draft.started_at} value={draft.ended_at} onChange={(event) => setDraft((current) => ({ ...current, ended_at: event.target.value }))} /></label>
-              </div>
-              <label className="operation-calculated-duration">Duración calculada<span>{elapsedMinutes(draft.started_at, draft.ended_at) === null ? 'Ingresa un inicio y un fin válidos' : formatDuration(elapsedMinutes(draft.started_at, draft.ended_at) ?? 0)}</span></label>
-              <label>Número de despegues<input type="number" min="0" step="1" value={draft.takeoff_count} onChange={(event) => setDraft((current) => ({ ...current, takeoff_count: event.target.value }))} /></label>
-              <div className="flight-duration-field">
-                <span>Tiempo de vuelo</span>
-                <div className="operation-form-grid">
-                  <label>Horas<input type="number" min="0" step="1" value={draft.flight_hours} onChange={(event) => setDraft((current) => ({ ...current, flight_hours: event.target.value }))} /></label>
-                  <label>Minutos<input type="number" min="0" max="59" step="1" value={draft.flight_minutes} onChange={(event) => setDraft((current) => ({ ...current, flight_minutes: event.target.value }))} /></label>
-                </div>
-              </div>
-              <div className="operation-form-grid">
-                <label>Volumen (L/ha)<input type="number" min="0" step="any" value={draft.volume_l_ha} onChange={(event) => setDraft((current) => ({ ...current, volume_l_ha: event.target.value }))} /></label>
-                <label>Litros totales<input type="number" min="0" step="any" value={draft.total_liters} onChange={(event) => setDraft((current) => ({ ...current, total_liters: event.target.value }))} /></label>
-              </div>
-              <label>Mezcla<input value={draft.mixture} onChange={(event) => setDraft((current) => ({ ...current, mixture: event.target.value }))} /></label>
-              <div className="operation-form-grid">
-                <label>Área realizada (ha)<input type="number" min="0" step="any" value={draft.area_ha} onChange={(event) => setDraft((current) => ({ ...current, area_ha: event.target.value }))} /></label>
-                <label>Temperatura (°C)<input type="number" step="any" value={draft.temperature_c} onChange={(event) => setDraft((current) => ({ ...current, temperature_c: event.target.value }))} /></label>
-              </div>
-              <div className="operation-form-grid">
-                <label>Humedad relativa (%)<input type="number" min="0" max="100" step="any" value={draft.relative_humidity} onChange={(event) => setDraft((current) => ({ ...current, relative_humidity: event.target.value }))} /></label>
-                <label>KP<input type="number" min="0" step="any" value={draft.kp} onChange={(event) => setDraft((current) => ({ ...current, kp: event.target.value }))} /></label>
-              </div>
-              <div className="operation-form-grid">
-                <label>Velocidad (m/s)<input type="number" min="0" step="any" value={draft.speed_ms} onChange={(event) => setDraft((current) => ({ ...current, speed_ms: event.target.value }))} /></label>
-                <label>Altura promedio (m)<input type="number" min="0" step="any" value={draft.average_altitude_m} onChange={(event) => setDraft((current) => ({ ...current, average_altitude_m: event.target.value }))} /></label>
-              </div>
-              <div className="operation-form-grid">
-                <label>Supervisor<input maxLength={150} value={draft.supervisor_name} onChange={(event) => setDraft((current) => ({ ...current, supervisor_name: event.target.value }))} /></label>
-                <label>Equipador<input maxLength={150} value={draft.equipper_name} onChange={(event) => setDraft((current) => ({ ...current, equipper_name: event.target.value }))} /></label>
-              </div>
-              <div className="operation-form-footer"><button className="secondary-button" type="button" onClick={() => setCreateOpen(false)}>Cancelar</button><button className="primary-button" type="submit" disabled={saving || !drones.length || !activePilots.length}>{saving ? 'Guardando…' : 'Guardar operación'}</button></div>
-              {farms.length === 0 && <p className="form-hint">Registra una finca antes de crear una operación.</p>}
-              {!drones.length && <p className="form-hint">No hay drones disponibles para seleccionar.</p>}
-              {!activePilots.length && <p className="form-hint">Registra un piloto activo antes de crear una operación.</p>}
-            </form>
-          </Modal>
-        )}
         {farmOpen && (
           <Modal title="Registrar finca" onClose={() => setFarmOpen(false)}>
             <form className="operation-form" onSubmit={(event) => void createFarm(event)}>
@@ -1005,6 +1005,18 @@ export function OperationsPage({ userId }: { userId: string }) {
               <div className="operation-form-footer"><button className="secondary-button" type="button" onClick={() => setReturning(null)}>Cancelar</button><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Registrando…' : 'Confirmar regreso'}</button></div>
             </form>
           </Modal>
+        )}
+        {importOpen && (
+          <ExcelOperationsImport
+            orgId={orgId}
+            onClose={() => setImportOpen(false)}
+            onImported={(count) => {
+              setImportOpen(false)
+              setNotice(`${count} operación(es) importada(s) correctamente.`)
+              setLoading(true)
+              void loadData()
+            }}
+          />
         )}
       </AnimatePresence>
       {!currentUser && !loading && <p className="form-hint">Crea tu perfil para que tu nombre aparezca en los registros de operación.</p>}

@@ -57,10 +57,12 @@ type OperationActivityRow = {
   departure_at: string | null
   returned_at: string | null
   operation_ended_at: string | null
+  task_type: string | null
   drone_asset_id: string | null
   pilot_id: string | null
   takeoff_count: number | null
   flight_time_minutes: number | null
+  flight_time_seconds: number | null
   volume_l_ha: number | null
   total_liters: number | null
   mixture: string | null
@@ -72,6 +74,15 @@ type OperationActivityRow = {
   average_altitude_m: number | null
   supervisor_name: string | null
   equipper_name: string | null
+}
+
+type OperationFlightSegmentRow = {
+  id: string
+  operation_id: string
+  drone_asset_id: string | null
+  pilot_id: string | null
+  started_at: string
+  flight_time_seconds: number
 }
 
 type ReportActivity = OperationActivityRow & {
@@ -190,6 +201,7 @@ export function ReportsPage() {
 
   const loadReport = useCallback(async () => {
     if (!supabase) return
+    const client = supabase
     setError('')
     setLoading(true)
     if (!orgId) {
@@ -295,7 +307,7 @@ export function ReportsPage() {
     offset = 0
     while (true) {
       const { data, error: operationError } = await supabase.from('operations')
-        .select('id, operation_number, status, farm_id, operator_user_id, departure_at, returned_at, operation_ended_at, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, volume_l_ha, total_liters, mixture, area_ha, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name')
+        .select('id, operation_number, status, farm_id, operator_user_id, departure_at, returned_at, operation_ended_at, task_type, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, flight_time_seconds, volume_l_ha, total_liters, mixture, area_ha, area_mu, total_amount, amount_unit, usage_per_mu, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name')
         .eq('org_id', orgId)
         .gte('departure_at', start.toISOString())
         .lt('departure_at', end.toISOString())
@@ -328,13 +340,28 @@ export function ReportsPage() {
       return
     }
     const operationAssetRows = operationAssetsResult.data ?? []
+    const segmentResults = await Promise.all(chunks(operationIds, 100).map((operationIdChunk) =>
+      client.from('operation_flight_segments')
+        .select('id, operation_id, drone_asset_id, pilot_id, started_at, flight_time_seconds')
+        .eq('org_id', orgId)
+        .in('operation_id', operationIdChunk),
+    ))
+    const segmentError = segmentResults.find((result) => result.error)?.error
+    if (segmentError) {
+      setError(segmentError.message)
+      setLoading(false)
+      return
+    }
+    const segmentRows = segmentResults.flatMap((result) => result.data ?? []) as OperationFlightSegmentRow[]
     const operationAssetIds = [...new Set([
       ...activityRows.map((row) => row.drone_asset_id).filter((id): id is string => Boolean(id)),
       ...operationAssetRows.map((row) => row.asset_id),
+      ...segmentRows.map((segment) => segment.drone_asset_id).filter((id): id is string => Boolean(id)),
     ])]
     const operationPilotIds = [...new Set([
       ...activityRows.map((row) => row.pilot_id).filter((id): id is string => Boolean(id)),
       ...operationAssetRows.map((row) => row.pilot_id).filter((id): id is string => Boolean(id)),
+      ...segmentRows.map((segment) => segment.pilot_id).filter((id): id is string => Boolean(id)),
     ])]
     const assetIds = [...new Set([...droneIds, ...maintenanceRows.map((row) => row.asset_id), ...operationAssetIds])]
     const farmIds = [...new Set([...rows.map((row) => row.farm_id), ...activityRows.map((row) => row.farm_id)])]
@@ -379,15 +406,37 @@ export function ReportsPage() {
       current.push(asset)
       operationAssets.set(asset.operation_id, current)
     }
+    const segmentsByOperation = new Map<string, OperationFlightSegmentRow[]>()
+    for (const segment of segmentRows) {
+      const current = segmentsByOperation.get(segment.operation_id) ?? []
+      current.push(segment)
+      segmentsByOperation.set(segment.operation_id, current)
+    }
     const operationFlightRows: FlightReportRow[] = activityRows.flatMap((row) => {
-      if (row.flight_time_minutes === null || !row.drone_asset_id || !row.departure_at) return []
+      const segments = segmentsByOperation.get(row.id) ?? []
+      if (segments.length) {
+        return segments.flatMap((segment) => segment.drone_asset_id ? [{
+          id: `segment-${segment.id}`,
+          drone_asset_id: segment.drone_asset_id,
+          operation_id: row.id,
+          farm_id: row.farm_id,
+          logged_at: segment.started_at,
+          flight_hours: segment.flight_time_seconds / 3600,
+          recorded_by: row.operator_user_id ?? '',
+          notes: null,
+        }] : [])
+      }
+      const flightHours = row.flight_time_seconds === null
+        ? row.flight_time_minutes === null ? null : row.flight_time_minutes / 60
+        : row.flight_time_seconds / 3600
+      if (flightHours === null || !row.drone_asset_id || !row.departure_at) return []
       return [{
         id: `operation-${row.id}`,
         drone_asset_id: row.drone_asset_id,
         operation_id: row.id,
         farm_id: row.farm_id,
         logged_at: row.departure_at,
-        flight_hours: row.flight_time_minutes / 60,
+        flight_hours: flightHours,
         recorded_by: row.operator_user_id ?? '',
         notes: null,
       }]
@@ -421,12 +470,18 @@ export function ReportsPage() {
       const relatedAssets = operationAssets.get(row.id) ?? []
       const droneAssetIds = [...new Set([
         ...(row.drone_asset_id ? [row.drone_asset_id] : []),
+        ...(segmentsByOperation.get(row.id) ?? [])
+          .map(({ drone_asset_id }) => drone_asset_id)
+          .filter((id): id is string => Boolean(id)),
         ...relatedAssets
           .filter((asset) => assets.get(asset.asset_id)?.asset_type_code === 'drone')
           .map(({ asset_id }) => asset_id),
       ])]
       const pilotIds = [...new Set([
         ...(row.pilot_id ? [row.pilot_id] : []),
+        ...(segmentsByOperation.get(row.id) ?? [])
+          .map(({ pilot_id }) => pilot_id)
+          .filter((id): id is string => Boolean(id)),
         ...relatedAssets.map(({ pilot_id }) => pilot_id).filter((id): id is string => Boolean(id)),
       ])]
       return [{
@@ -436,9 +491,11 @@ export function ReportsPage() {
         drone_names: droneAssetIds.map((id) => assets.get(id)?.name ?? 'Dron'),
         pilot_ids: pilotIds,
         pilot_names: pilotIds.map((id) => pilots.get(id) ?? 'Piloto'),
-        flight_minutes: row.flight_time_minutes ?? 0,
+        flight_minutes: segmentsByOperation.has(row.id)
+          ? Math.floor((segmentsByOperation.get(row.id) ?? []).reduce((total, segment) => total + segment.flight_time_seconds, 0) / 60)
+          : row.flight_time_minutes ?? 0,
         operation_duration_minutes: elapsedMinutes(row.departure_at, row.operation_ended_at ?? row.returned_at),
-        is_fumigation: droneAssetIds.length > 0 && row.status !== 'cancelled',
+        is_fumigation: (droneAssetIds.length > 0 || /spray|fumig/i.test(row.task_type ?? '')) && row.status !== 'cancelled',
       }]
     }))
     setLoading(false)

@@ -11,3 +11,24 @@ documentar mantenimientos; y controlar inventario y repuestos.
 También ofrece reportes para consultar la actividad y herramientas para revisar
 el historial de los activos y las operaciones, y administrar el acceso del
 equipo según sus permisos.
+
+## Importar operaciones desde Excel
+
+En **Operaciones**, usa **Importar Excel** para cargar un libro `.xlsx`; este
+reemplaza el formulario manual de creación de operaciones. La
+primera hoja debe incluir las columnas `Flight time` y `Location`; los demás
+campos del formato de vuelos son opcionales. Se omiten filas sin fecha/hora o
+ubicación válidas y se muestran antes de confirmar.
+
+Cada fila se conserva como tramo. Las filas con la misma ubicación y fecha se
+agrupan en una operación; área y cantidad se totalizan para la operación, y sus
+valores originales permanecen en cada tramo. El área fumigada se conserva en
+Mu; cuando una finca no tiene área total registrada, se asigna el área fumigada
+convertida a hectáreas (15 Mu = 1 ha). Un área total ya registrada no se
+reemplaza. Los nombres de dron FOXTROT y ASA T70 se asocian a SKY-TWO y
+SKY-ONE; otros nombres requieren seleccionar el dron antes de importar.
+
+Las fincas, pilotos y baterías que no existan se registran durante la
+importación. Las operaciones muestran las medidas de cada tramo, las horas de
+vuelo acumuladas por batería y una alerta cuando el último nivel de batería
+registrado sea menor al 20%. El mismo archivo no se puede importar dos veces.
