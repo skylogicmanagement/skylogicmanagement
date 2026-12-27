@@ -116,7 +116,10 @@ type FlightSegmentRecord = {
   segment_number: number
   drone_asset_id: string | null
   pilot_id: string | null
+  started_at: string
+  ended_at: string
   flight_time_seconds: number
+  task_type: string | null
   battery_serial_number: string | null
   battery_start_level: number | null
   battery_end_level: number | null
@@ -159,6 +162,12 @@ function formatDuration(minutes: number) {
 function formatDurationSeconds(seconds: number) {
   const minutes = Math.floor(seconds / 60)
   return `${minutes}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+const metricFormatter = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 })
+
+function formatMetric(value: number) {
+  return metricFormatter.format(value)
 }
 
 function optionalNumber(value: string) {
@@ -232,6 +241,7 @@ export function OperationsPage({ userId }: { userId: string }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [query, setQuery] = useState('')
+  const [expandedOperationId, setExpandedOperationId] = useState<string | null>(null)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [dateOrder, setDateOrder] = useState<'newest' | 'oldest'>('newest')
@@ -392,7 +402,7 @@ export function OperationsPage({ userId }: { userId: string }) {
     let hasMoreSegments = operationIds.length > 0
     while (hasMoreSegments) {
       const { data, error: segmentError } = await supabase.from('operation_flight_segments')
-        .select('id, operation_id, segment_number, drone_asset_id, pilot_id, flight_time_seconds, battery_serial_number, battery_start_level, battery_end_level, area_mu, total_amount, amount_unit, usage_per_mu, speed_ms, height_m, row_spacing, body_code, plot_id')
+        .select('id, operation_id, segment_number, drone_asset_id, pilot_id, started_at, ended_at, flight_time_seconds, task_type, battery_serial_number, battery_start_level, battery_end_level, area_mu, total_amount, amount_unit, usage_per_mu, speed_ms, height_m, row_spacing, body_code, plot_id')
         .eq('org_id', currentOrgId)
         .in('operation_id', operationIds)
         .order('operation_id')
@@ -778,130 +788,185 @@ export function OperationsPage({ userId }: { userId: string }) {
             const listedAssets = assetsByOperation.get(operation.id) ?? []
             const segments = segmentsByOperation.get(operation.id) ?? []
             const returnedCount = listedAssets.filter((asset) => asset.returned_at).length
-            const isOpen = operation.status !== 'completed' && operation.status !== 'cancelled'
+            const isExpanded = expandedOperationId === operation.id
+            const flightTimeSeconds = operation.flight_time_seconds
+              ?? (operation.flight_time_minutes !== null
+                ? operation.flight_time_minutes * 60
+                : segments.length ? segments.reduce((total, segment) => total + segment.flight_time_seconds, 0) : null)
+            const areaMu = operation.area_mu
+              ?? (segments.some((segment) => segment.area_mu !== null)
+                ? segments.reduce((total, segment) => total + (segment.area_mu ?? 0), 0)
+                : null)
+            const totalAmount = operation.total_amount
+              ?? (segments.some((segment) => segment.total_amount !== null)
+                ? segments.reduce((total, segment) => total + (segment.total_amount ?? 0), 0)
+                : null)
             return (
               <motion.article className="operation-card" key={operation.id} initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={reduceMotion ? { duration: 0 } : { delay: Math.min(index * 0.035, 0.2) }}>
                 <div className="operation-card-header">
-                  <div>
-                    <span className={`operation-status status-${operation.status}`}>{operation.status === 'completed' ? 'Finalizada' : operation.status === 'cancelled' ? 'Cancelada' : 'En campo'}</span>
-                    <h2>Operación #{operation.operation_number}</h2>
-                    <p><MapPin size={14} />{farmNames.get(operation.farm_id) ?? 'Finca sin nombre'}{operation.municipality ? ` · ${operation.municipality}` : ''}</p>
+                  <button
+                    className="operation-card-toggle"
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-controls={`operation-details-${operation.id}`}
+                    aria-label={`${isExpanded ? 'Ocultar' : 'Ver'} detalles de la operación ${operation.operation_number}`}
+                    onClick={() => setExpandedOperationId(isExpanded ? null : operation.id)}
+                  >
+                    <span className="operation-card-summary">
+                      <span className={`operation-status status-${operation.status}`}>{operation.status === 'completed' ? 'Finalizada' : operation.status === 'cancelled' ? 'Cancelada' : 'En campo'}</span>
+                      <span className="operation-card-title" role="heading" aria-level={2}>Operación #{operation.operation_number}</span>
+                      <span className="operation-card-location"><MapPin size={14} />{farmNames.get(operation.farm_id) ?? 'Finca sin nombre'}{operation.municipality ? ` · ${operation.municipality}` : ''}</span>
+                      {operation.field_location && <span className="operation-card-field">{operation.field_location}</span>}
+                      <span className="operation-summary-metrics">
+                        <span><Clock3 size={13} />{operation.drone_asset_id ? 'Inicio' : 'Salida'}: {formatDate(operation.departure_at ?? operation.created_at)}</span>
+                        {flightTimeSeconds !== null && <span><Clock3 size={13} />Vuelo {formatDurationSeconds(flightTimeSeconds)}</span>}
+                        {segments.length > 0 && <span>{segments.length} {segments.length === 1 ? 'tramo' : 'tramos'}</span>}
+                        {areaMu !== null
+                          ? <span>{formatMetric(areaMu)} Mu</span>
+                          : operation.area_ha !== null && <span>{formatMetric(operation.area_ha)} ha</span>}
+                        {totalAmount !== null
+                          ? <span>{formatMetric(totalAmount)} {operation.amount_unit ?? segments.find((segment) => segment.amount_unit)?.amount_unit ?? 'L/Kg'}</span>
+                          : operation.total_liters !== null && <span>{formatMetric(operation.total_liters)} L</span>}
+                        {operation.task_type && <span>{operation.task_type}</span>}
+                      </span>
+                    </span>
+                    <ChevronDown className={`operation-expand-icon ${isExpanded ? 'is-expanded' : ''}`} size={18} aria-hidden="true" />
+                  </button>
+                  <div className="operation-card-actions">
+                    {canManage && operation.status !== 'cancelled' && <button className="operation-edit-button" type="button" onClick={() => {
+                      setEditingOperation(operation)
+                      setOperationEditDraft(operationEditDraftFrom(operation))
+                      setError('')
+                    }}>Editar</button>}
+                    {canManage && <button className="operation-delete-button" type="button" aria-label={`Eliminar operación ${operation.operation_number}`} onClick={() => setDeletingOperation(operation)}><Trash2 size={14} />Eliminar</button>}
                   </div>
-                  <div className="operation-date"><Clock3 size={15} /><span>{operation.drone_asset_id ? 'Inicio' : 'Salida'}</span><strong>{formatDate(operation.departure_at)}</strong></div>
-                  {canManage && operation.status !== 'cancelled' && <button className="operation-edit-button" type="button" onClick={() => {
-                    setEditingOperation(operation)
-                    setOperationEditDraft(operationEditDraftFrom(operation))
-                    setError('')
-                  }}>Editar</button>}
-                  {canManage && <button className="operation-delete-button" type="button" aria-label={`Eliminar operación ${operation.operation_number}`} onClick={() => setDeletingOperation(operation)}><Trash2 size={14} />Eliminar</button>}
                 </div>
-                {operation.field_location && <p className="operation-field-location">{operation.field_location}</p>}
-                <div className="operation-assets-list">
-                  {listedAssets.map((item) => (
-                    <div className="operation-asset-row" key={item.id}>
-                      <div className="operation-asset-name">
-                        <span className={`asset-type-mark ${item.asset?.asset_type_code === 'drone' ? 'drone-mark' : ''}`}>{item.asset?.asset_type_code === 'drone' ? 'DR' : 'EQ'}</span>
-                        <span><strong>{item.asset?.name ?? 'Activo'}</strong><small>{item.asset?.internal_code ?? item.asset_id.slice(0, 8)}</small></span>
+                {isExpanded && (
+                  <div className="operation-expanded-content" id={`operation-details-${operation.id}`}>
+                    {(listedAssets.length > 0 || operation.drone_asset_id) && (
+                      <div className="operation-assets-list">
+                        {listedAssets.map((item) => (
+                          <div className="operation-asset-row" key={item.id}>
+                            <div className="operation-asset-name">
+                              <span className={`asset-type-mark ${item.asset?.asset_type_code === 'drone' ? 'drone-mark' : ''}`}>{item.asset?.asset_type_code === 'drone' ? 'DR' : 'EQ'}</span>
+                              <span><strong>{item.asset?.name ?? 'Activo'}</strong><small>{item.asset?.internal_code ?? item.asset_id.slice(0, 8)}</small></span>
+                            </div>
+                            {item.asset?.asset_type_code === 'drone' && (
+                              <div className="operation-pilot-field">
+                                <label htmlFor={`pilot-${item.id}`}>Piloto</label>
+                                {canManage && !item.returned_at ? (
+                                  <select
+                                    id={`pilot-${item.id}`}
+                                    value={item.pilot_id ?? ''}
+                                    disabled={assigningPilotAssetId === item.id || !pilots.some((pilot) => pilot.active)}
+                                    onChange={(event) => void assignPilot(item, event.target.value)}
+                                  >
+                                    <option value="">{pilots.some((pilot) => pilot.active) ? 'Selecciona piloto' : 'Registra un piloto primero'}</option>
+                                    {pilots.filter((pilot) => pilot.active && (!busyPilotIds.includes(pilot.id) || pilot.id === item.pilot_id) || pilot.id === item.pilot_id).map((pilot) => (
+                                      <option key={pilot.id} value={pilot.id}>{pilot.full_name}{!pilot.active ? ' (inactivo)' : busyPilotIds.includes(pilot.id) && pilot.id !== item.pilot_id ? ' (ocupado)' : ''}</option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <strong>{item.pilot?.full_name ?? 'Sin piloto asignado'}</strong>
+                                )}
+                              </div>
+                            )}
+                            {item.returned_at ? (
+                              <span className={`return-chip return-${item.return_condition ?? 'good'}`}>{returnConditions.find(({ code }) => code === item.return_condition)?.label ?? 'Recibido'} · {formatDate(item.returned_at)}</span>
+                            ) : (
+                              <div className="operation-return-action">
+                                <span className="return-pending">Pendiente de regreso</span>
+                                {canManage && <button className="text-button" type="button" onClick={() => { setReturnDraft((current) => ({ ...current, returned_by_user_id: userId, received_by_user_id: userId })); setReturning(item) }}>Registrar regreso <ChevronDown size={14} /></button>}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                        {operation.drone_asset_id && (
+                          <div className="operation-asset-row">
+                            <div className="operation-asset-name">
+                              <span className="asset-type-mark drone-mark">DR</span>
+                              <span>
+                                <strong>{relatedAssetsById[operation.drone_asset_id]?.name ?? 'Dron'}</strong>
+                                <small>{relatedAssetsById[operation.drone_asset_id]?.internal_code ?? operation.drone_asset_id.slice(0, 8)}</small>
+                              </span>
+                            </div>
+                            <div className="operation-pilot-field">
+                              <label>Piloto</label>
+                              <strong>{pilots.find(({ id }) => id === operation.pilot_id)?.full_name ?? 'Sin piloto'}</strong>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      {item.asset?.asset_type_code === 'drone' && (
-                        <div className="operation-pilot-field">
-                          <label htmlFor={`pilot-${item.id}`}>Piloto</label>
-                          {canManage && !item.returned_at ? (
-                            <select
-                              id={`pilot-${item.id}`}
-                              value={item.pilot_id ?? ''}
-                              disabled={assigningPilotAssetId === item.id || !pilots.some((pilot) => pilot.active)}
-                              onChange={(event) => void assignPilot(item, event.target.value)}
-                            >
-                              <option value="">{pilots.some((pilot) => pilot.active) ? 'Selecciona piloto' : 'Registra un piloto primero'}</option>
-                              {pilots.filter((pilot) => pilot.active && (!busyPilotIds.includes(pilot.id) || pilot.id === item.pilot_id) || pilot.id === item.pilot_id).map((pilot) => (
-                                <option key={pilot.id} value={pilot.id}>{pilot.full_name}{!pilot.active ? ' (inactivo)' : busyPilotIds.includes(pilot.id) && pilot.id !== item.pilot_id ? ' (ocupado)' : ''}</option>
-                              ))}
-                            </select>
-                          ) : (
-                            <strong>{item.pilot?.full_name ?? 'Sin piloto asignado'}</strong>
-                          )}
+                    )}
+                    {(operation.drone_asset_id || segments.length > 0) && (
+                      <dl className="operation-record-details">
+                        <div><dt>Duración</dt><dd>{operation.departure_at && operation.operation_ended_at ? formatDuration(elapsedMinutes(operation.departure_at, operation.operation_ended_at) ?? 0) : '—'}</dd></div>
+                        {operation.takeoff_count !== null && <div><dt>Despegues</dt><dd>{operation.takeoff_count}</dd></div>}
+                        {operation.flight_time_seconds !== null
+                          ? <div><dt>Tiempo de vuelo</dt><dd>{formatDurationSeconds(operation.flight_time_seconds)}</dd></div>
+                          : operation.flight_time_minutes !== null && <div><dt>Tiempo de vuelo</dt><dd>{formatDuration(operation.flight_time_minutes)}</dd></div>}
+                        {operation.task_type && <div><dt>Tipo de tarea</dt><dd>{operation.task_type}</dd></div>}
+                        {operation.area_mu !== null && <div><dt>Área fumigada</dt><dd>{operation.area_mu} Mu</dd></div>}
+                        {operation.total_amount !== null && <div><dt>Cantidad aplicada</dt><dd>{operation.total_amount} {operation.amount_unit ?? 'L/Kg'}</dd></div>}
+                        {operation.usage_per_mu !== null && <div><dt>Uso por Mu</dt><dd>{operation.usage_per_mu} L/Kg/Mu</dd></div>}
+                        {operation.volume_l_ha !== null && <div><dt>Volumen</dt><dd>{operation.volume_l_ha} L/ha</dd></div>}
+                        {operation.total_liters !== null && <div><dt>Litros totales</dt><dd>{operation.total_liters} L</dd></div>}
+                        {operation.mixture && <div><dt>Mezcla</dt><dd>{operation.mixture}</dd></div>}
+                        {operation.area_ha !== null && <div><dt>Área</dt><dd>{operation.area_ha} ha</dd></div>}
+                        {operation.temperature_c !== null && <div><dt>Temperatura</dt><dd>{operation.temperature_c} °C</dd></div>}
+                        {operation.relative_humidity !== null && <div><dt>Humedad relativa</dt><dd>{operation.relative_humidity}%</dd></div>}
+                        {operation.kp !== null && <div><dt>KP</dt><dd>{operation.kp}</dd></div>}
+                        {operation.speed_ms !== null && <div><dt>Velocidad</dt><dd>{operation.speed_ms} m/s</dd></div>}
+                        {operation.average_altitude_m !== null && <div><dt>Altura promedio</dt><dd>{operation.average_altitude_m} m</dd></div>}
+                        {operation.supervisor_name && <div><dt>Supervisor</dt><dd>{operation.supervisor_name}</dd></div>}
+                        {operation.equipper_name && <div><dt>Equipador</dt><dd>{operation.equipper_name}</dd></div>}
+                      </dl>
+                    )}
+                    {segments.length > 0 && (
+                      <section className="operation-segment-list" aria-label="Detalle de tramos">
+                        <div className="operation-segment-heading">
+                          <h3>Detalle de vuelos</h3>
+                          <p>{segments.length} {segments.length === 1 ? 'tramo registrado' : 'tramos registrados'} en esta operación</p>
                         </div>
-                      )}
-                      {item.returned_at ? (
-                        <span className={`return-chip return-${item.return_condition ?? 'good'}`}>{returnConditions.find(({ code }) => code === item.return_condition)?.label ?? 'Recibido'} · {formatDate(item.returned_at)}</span>
-                      ) : (
-                        <div className="operation-return-action">
-                          <span className="return-pending">Pendiente de regreso</span>
-                          {canManage && <button className="text-button" type="button" onClick={() => { setReturnDraft((current) => ({ ...current, returned_by_user_id: userId, received_by_user_id: userId })); setReturning(item) }}>Registrar regreso <ChevronDown size={14} /></button>}
-                        </div>
-                      )}
+                        {segments.map((segment) => (
+                          <article className="operation-segment-card" key={segment.id}>
+                            <header>
+                              <div><strong>Tramo {segment.segment_number}</strong>{segment.task_type && <span>{segment.task_type}</span>}</div>
+                              <strong>{formatDurationSeconds(segment.flight_time_seconds)}</strong>
+                            </header>
+                            <p className="operation-segment-time">{formatDate(segment.started_at)} — {formatDate(segment.ended_at)}</p>
+                            <dl className="operation-segment-metrics">
+                              {segment.area_mu !== null && <div><dt>Área fumigada</dt><dd>{formatMetric(segment.area_mu)} Mu</dd></div>}
+                              {segment.total_amount !== null && <div><dt>Cantidad aplicada</dt><dd>{formatMetric(segment.total_amount)} {segment.amount_unit ?? 'L/Kg'}</dd></div>}
+                              {segment.usage_per_mu !== null && <div><dt>Uso por área</dt><dd>{formatMetric(segment.usage_per_mu)} L/Kg/Mu</dd></div>}
+                            </dl>
+                            <dl className="operation-segment-details">
+                              {segment.drone_asset_id && <div><dt>Dron</dt><dd>{relatedAssetsById[segment.drone_asset_id]?.name ?? 'Registrado'}</dd></div>}
+                              {segment.pilot_id && <div><dt>Piloto</dt><dd>{pilots.find((pilot) => pilot.id === segment.pilot_id)?.full_name ?? 'Registrado'}</dd></div>}
+                              {segment.battery_serial_number && <div><dt>Batería</dt><dd>{segment.battery_serial_number}</dd></div>}
+                              {(segment.battery_start_level !== null || segment.battery_end_level !== null) && <div><dt>Nivel de batería</dt><dd>
+                                {segment.battery_start_level !== null && <span>Inicio {segment.battery_start_level}%</span>}
+                                {segment.battery_end_level !== null && <span className={segment.battery_end_level < 20 ? 'battery-level-low' : ''}>
+                                  {segment.battery_end_level < 20 && <AlertTriangle size={12} aria-label="Nivel bajo" />}
+                                  Fin {segment.battery_end_level}%
+                                </span>}
+                              </dd></div>}
+                              {segment.speed_ms !== null && <div><dt>Velocidad</dt><dd>{formatMetric(segment.speed_ms)} m/s</dd></div>}
+                              {segment.height_m !== null && <div><dt>Altura</dt><dd>{formatMetric(segment.height_m)} m</dd></div>}
+                              {segment.row_spacing !== null && <div><dt>Espaciamiento</dt><dd>{formatMetric(segment.row_spacing)}</dd></div>}
+                              {segment.body_code && <div><dt>Body Code</dt><dd>{segment.body_code}</dd></div>}
+                              {segment.plot_id && <div><dt>Plot ID</dt><dd>{segment.plot_id}</dd></div>}
+                            </dl>
+                          </article>
+                        ))}
+                      </section>
+                    )}
+                    <div className="operation-card-footer">
+                      <span>{segments.length ? 'Operación importada desde Excel' : operation.drone_asset_id ? 'Registro de operación' : `${returnedCount} de ${listedAssets.length} activos recibidos`}</span>
+                      {(operation.operation_ended_at ?? operation.returned_at) && <span>Finalizó {formatDate(operation.operation_ended_at ?? operation.returned_at)}</span>}
                     </div>
-                  ))}
-                  {operation.drone_asset_id && (
-                    <div className="operation-asset-row">
-                      <div className="operation-asset-name">
-                        <span className="asset-type-mark drone-mark">DR</span>
-                        <span>
-                          <strong>{relatedAssetsById[operation.drone_asset_id]?.name ?? 'Dron'}</strong>
-                          <small>{relatedAssetsById[operation.drone_asset_id]?.internal_code ?? operation.drone_asset_id.slice(0, 8)}</small>
-                        </span>
-                      </div>
-                      <div className="operation-pilot-field">
-                        <label>Piloto</label>
-                        <strong>{pilots.find(({ id }) => id === operation.pilot_id)?.full_name ?? 'Sin piloto'}</strong>
-                      </div>
-                    </div>
-                  )}
-                </div>
-                {(operation.drone_asset_id || segments.length > 0) && (
-                  <dl className="operation-record-details">
-                    <div><dt>Duración</dt><dd>{operation.departure_at && operation.operation_ended_at ? formatDuration(elapsedMinutes(operation.departure_at, operation.operation_ended_at) ?? 0) : '—'}</dd></div>
-                    {operation.takeoff_count !== null && <div><dt>Despegues</dt><dd>{operation.takeoff_count}</dd></div>}
-                    {operation.flight_time_seconds !== null
-                      ? <div><dt>Tiempo de vuelo</dt><dd>{formatDurationSeconds(operation.flight_time_seconds)}</dd></div>
-                      : operation.flight_time_minutes !== null && <div><dt>Tiempo de vuelo</dt><dd>{formatDuration(operation.flight_time_minutes)}</dd></div>}
-                    {operation.task_type && <div><dt>Tipo de tarea</dt><dd>{operation.task_type}</dd></div>}
-                    {operation.area_mu !== null && <div><dt>Área fumigada</dt><dd>{operation.area_mu} Mu</dd></div>}
-                    {operation.total_amount !== null && <div><dt>Cantidad aplicada</dt><dd>{operation.total_amount} {operation.amount_unit ?? 'L/Kg'}</dd></div>}
-                    {operation.usage_per_mu !== null && <div><dt>Uso por Mu</dt><dd>{operation.usage_per_mu} L/Kg/Mu</dd></div>}
-                    {operation.volume_l_ha !== null && <div><dt>Volumen</dt><dd>{operation.volume_l_ha} L/ha</dd></div>}
-                    {operation.total_liters !== null && <div><dt>Litros totales</dt><dd>{operation.total_liters} L</dd></div>}
-                    {operation.mixture && <div><dt>Mezcla</dt><dd>{operation.mixture}</dd></div>}
-                    {operation.area_ha !== null && <div><dt>Área</dt><dd>{operation.area_ha} ha</dd></div>}
-                    {operation.temperature_c !== null && <div><dt>Temperatura</dt><dd>{operation.temperature_c} °C</dd></div>}
-                    {operation.relative_humidity !== null && <div><dt>Humedad relativa</dt><dd>{operation.relative_humidity}%</dd></div>}
-                    {operation.kp !== null && <div><dt>KP</dt><dd>{operation.kp}</dd></div>}
-                    {operation.speed_ms !== null && <div><dt>Velocidad</dt><dd>{operation.speed_ms} m/s</dd></div>}
-                    {operation.average_altitude_m !== null && <div><dt>Altura promedio</dt><dd>{operation.average_altitude_m} m</dd></div>}
-                    {operation.supervisor_name && <div><dt>Supervisor</dt><dd>{operation.supervisor_name}</dd></div>}
-                    {operation.equipper_name && <div><dt>Equipador</dt><dd>{operation.equipper_name}</dd></div>}
-                  </dl>
-                )}
-                {segments.length > 0 && (
-                  <div className="operation-segment-list">
-                    <strong>Tramos importados</strong>
-                    {segments.map((segment) => (
-                      <div key={segment.id}>
-                        <span>Tramo {segment.segment_number}</span>
-                        <span>{formatDurationSeconds(segment.flight_time_seconds)}</span>
-                        {segment.drone_asset_id && <span>Dron {relatedAssetsById[segment.drone_asset_id]?.name ?? 'Registrado'}</span>}
-                        {segment.pilot_id && <span>Piloto {pilots.find((pilot) => pilot.id === segment.pilot_id)?.full_name ?? 'Registrado'}</span>}
-                        {segment.battery_serial_number && <span>Batería {segment.battery_serial_number}</span>}
-                        {segment.battery_start_level !== null && <span>Batería al inicio {segment.battery_start_level}%</span>}
-                        {segment.battery_end_level !== null && <span className={segment.battery_end_level < 20 ? 'battery-level-low' : ''}>Batería al finalizar {segment.battery_end_level}%</span>}
-                        {segment.area_mu !== null && <span>{segment.area_mu} Mu</span>}
-                        {segment.total_amount !== null && <span>{segment.total_amount} {segment.amount_unit ?? 'L/Kg'}</span>}
-                        {segment.usage_per_mu !== null && <span>{segment.usage_per_mu} L/Kg/Mu</span>}
-                        {segment.speed_ms !== null && <span>Velocidad {segment.speed_ms} m/s</span>}
-                        {segment.height_m !== null && <span>Altura {segment.height_m} m</span>}
-                        {segment.row_spacing !== null && <span>Row Spacing {segment.row_spacing}</span>}
-                        {segment.body_code && <span>Body Code: {segment.body_code}</span>}
-                        {segment.plot_id && <span>Plot ID: {segment.plot_id}</span>}
-                      </div>
-                    ))}
                   </div>
                 )}
-                <div className="operation-card-footer">
-                  <span>{segments.length ? 'Operación importada desde Excel' : operation.drone_asset_id ? 'Registro de operación' : `${returnedCount} de ${listedAssets.length} activos recibidos`}</span>
-                  {(operation.operation_ended_at ?? operation.returned_at) && <span>Finalizó {formatDate(operation.operation_ended_at ?? operation.returned_at)}</span>}
-                </div>
-                {!isOpen && <span className="sr-only">Operación cerrada</span>}
               </motion.article>
             )
           })}

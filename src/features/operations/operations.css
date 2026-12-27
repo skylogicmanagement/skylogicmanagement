@@ -165,10 +165,110 @@
 
 .operation-card-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 10px 14px;
+}
+
+.operation-card-toggle {
+  display: flex;
+  flex: 1 1 420px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.operation-card-toggle:hover .operation-card-title {
+  color: #70b6ff;
+}
+
+.operation-card-toggle:focus-visible {
+  outline: 2px solid #318bf0;
+  outline-offset: 3px;
+}
+
+.operation-card-summary {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.operation-card-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.operation-card-location {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.operation-card-location svg,
+.operation-summary-metrics svg {
+  flex: 0 0 auto;
+  color: #62aaff;
+}
+
+.operation-card-field {
+  max-width: 900px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operation-summary-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.operation-summary-metrics > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.operation-expand-icon {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+
+.operation-expand-icon.is-expanded {
+  transform: rotate(180deg);
+}
+
+.operation-card-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
 }
 
 .operation-edit-button {
@@ -207,23 +307,6 @@
 
 .operation-delete-warning {
   color: #ffad9d;
-}
-
-.operation-card-header h2 {
-  margin: 8px 0 6px;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
-
-.operation-card-header p {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 10px;
 }
 
 .operation-status {
@@ -269,8 +352,10 @@
   white-space: nowrap;
 }
 
-.operation-field-location {
-  margin: 10px 0 0;
+.operation-expanded-content {
+  margin-top: 14px;
+  padding-top: 3px;
+  border-top: 1px solid var(--border);
 }
 
 .operation-assets-list {
@@ -591,28 +676,107 @@
 
 .operation-segment-list {
   display: grid;
-  gap: 7px;
-  margin-top: 12px;
-  padding-top: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
   border-top: 1px solid var(--border);
 }
 
-.operation-segment-list > strong {
+.operation-segment-heading {
+  grid-column: 1 / -1;
+}
+
+.operation-segment-heading h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.operation-segment-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.operation-segment-card {
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.operation-segment-card > header,
+.operation-segment-card > header > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.operation-segment-card > header > div {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.operation-segment-card > header strong {
   color: var(--text);
   font-size: 9px;
 }
 
-.operation-segment-list > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
+.operation-segment-card > header > div > span {
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: rgba(52, 151, 246, 0.1);
+  color: #70b6ff;
+  font-size: 8px;
+}
+
+.operation-segment-time {
+  margin: 8px 0 0;
   color: var(--muted);
   font-size: 8px;
 }
 
-.operation-segment-list > div > span:first-child {
+.operation-segment-metrics,
+.operation-segment-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: 9px 12px;
+  margin: 10px 0 0;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.operation-segment-metrics div,
+.operation-segment-details div {
+  min-width: 0;
+}
+
+.operation-segment-metrics dt,
+.operation-segment-details dt {
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.operation-segment-metrics dd,
+.operation-segment-details dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 9px;
+  margin: 0;
+  overflow-wrap: anywhere;
   color: var(--text);
-  font-weight: 650;
+  font-size: 9px;
+}
+
+.operation-segment-details dd > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 
 .excel-import-modal {
@@ -946,6 +1110,19 @@
 
   .operation-card-header {
     flex-direction: column;
+    align-items: stretch;
+  }
+
+  .operation-card-toggle {
+    width: 100%;
+  }
+
+  .operation-card-actions {
+    justify-content: flex-end;
+  }
+
+  .operation-card-field {
+    white-space: normal;
   }
 
   .operation-date {
