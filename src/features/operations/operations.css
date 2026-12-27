@@ -790,6 +790,23 @@
   line-height: 1.6;
 }
 
+.excel-import-duplicate {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(231, 167, 73, 0.3);
+  border-radius: 8px;
+  background: rgba(231, 167, 73, 0.06);
+}
+
+.excel-import-duplicate p {
+  margin: 0;
+  color: #e6bd78;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
 .excel-file-picker {
   position: relative;
   display: flex;

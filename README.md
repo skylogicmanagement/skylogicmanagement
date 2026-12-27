@@ -32,3 +32,6 @@ Las fincas, pilotos y baterías que no existan se registran durante la
 importación. Las operaciones muestran las medidas de cada tramo, las horas de
 vuelo acumuladas por batería y una alerta cuando el último nivel de batería
 registrado sea menor al 20%. El mismo archivo no se puede importar dos veces.
+Si eliminaste las operaciones de un archivo y quieres importarlo otra vez,
+cárgalo de nuevo y libera su registro cuando la aplicación lo detecte como
+duplicado; confirma solo si sus operaciones anteriores ya no existen.

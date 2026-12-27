@@ -603,6 +603,13 @@ export interface Database {
         }
         Returns: number
       }
+      release_excel_operation_import: {
+        Args: {
+          p_org_id: string
+          p_import_hash: string
+        }
+        Returns: boolean
+      }
       get_battery_operation_stats: {
         Args: { p_org_id: string }
         Returns: Array<{

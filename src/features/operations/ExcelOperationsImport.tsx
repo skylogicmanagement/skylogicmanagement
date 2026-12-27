@@ -50,6 +50,8 @@ export function ExcelOperationsImport({ orgId, onClose, onImported }: Props) {
   const [reading, setReading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [duplicateImport, setDuplicateImport] = useState(false)
+  const [importRecordReleased, setImportRecordReleased] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -93,6 +95,8 @@ export function ExcelOperationsImport({ orgId, onClose, onImported }: Props) {
     setManualMappings({})
     setImportHash('')
     setError('')
+    setDuplicateImport(false)
+    setImportRecordReleased(false)
     setReading(true)
     try {
       const [parsed, hash] = await Promise.all([
@@ -119,6 +123,8 @@ export function ExcelOperationsImport({ orgId, onClose, onImported }: Props) {
     }
     setSaving(true)
     setError('')
+    setDuplicateImport(false)
+    setImportRecordReleased(false)
     const payload = operations.map((operation) => ({
       farmName: operation.farmName,
       farmAreaHa: operation.farmAreaHa,
@@ -157,11 +163,42 @@ export function ExcelOperationsImport({ orgId, onClose, onImported }: Props) {
         p_source_filename: file.name,
         p_operations: payload,
       })
-      if (importError) setError(importError.message)
+      if (importError) {
+        const isDuplicate = importError.message.includes('This workbook has already been imported')
+        setDuplicateImport(isDuplicate)
+        setError(isDuplicate ? 'Este archivo ya tiene un registro de importación.' : importError.message)
+      }
       else if (data === null) setError('La base de datos no confirmó la importación.')
       else onImported(data)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No fue posible importar el archivo.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function releaseDuplicateImport() {
+    if (!supabase || !importHash) return
+    const confirmed = window.confirm(
+      'Esto solo elimina la marca anti-duplicados de este archivo. Si sus operaciones aún existen, volver a importarlo las duplicará. ¿Confirmas que ya las eliminaste?',
+    )
+    if (!confirmed) return
+
+    setSaving(true)
+    setError('')
+    try {
+      const { data, error: releaseError } = await supabase.rpc('release_excel_operation_import', {
+        p_org_id: orgId,
+        p_import_hash: importHash,
+      })
+      if (releaseError) setError(releaseError.message)
+      else if (!data) setError('No se encontró el registro de importación de este archivo.')
+      else {
+        setDuplicateImport(false)
+        setImportRecordReleased(true)
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No fue posible liberar el registro de importación.')
     } finally {
       setSaving(false)
     }
@@ -217,6 +254,15 @@ export function ExcelOperationsImport({ orgId, onClose, onImported }: Props) {
 
           {reading && <div className="form-hint">Leyendo y validando el archivo…</div>}
           {error && <div className="form-error" role="alert"><AlertTriangle size={15} />{error}</div>}
+          {duplicateImport && (
+            <div className="excel-import-duplicate">
+              <p>Si ya eliminaste las operaciones de este Excel, puedes liberar su registro para volver a importarlo.</p>
+              <button className="secondary-button" type="button" onClick={() => void releaseDuplicateImport()} disabled={saving}>
+                Liberar registro de este archivo
+              </button>
+            </div>
+          )}
+          {importRecordReleased && <div className="form-hint">Registro liberado. Presiona “Importar operaciones” para volver a cargar el archivo.</div>}
 
           {operations.length > 0 && (
             <>
@@ -285,7 +331,7 @@ export function ExcelOperationsImport({ orgId, onClose, onImported }: Props) {
               className="primary-button"
               type="button"
               onClick={() => void importWorkbook()}
-              disabled={saving || reading || loadingDrones || !operations.length || unmappedAircraft.length > 0}
+              disabled={saving || reading || loadingDrones || !operations.length || unmappedAircraft.length > 0 || duplicateImport}
             >
               {saving ? 'Importando…' : <><Check size={15} /> Importar operaciones</>}
             </button>
