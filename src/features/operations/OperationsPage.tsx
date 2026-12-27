@@ -26,7 +26,6 @@ type Operation = {
   takeoff_count: number | null
   flight_time_minutes: number | null
   flight_time_seconds: number | null
-  volume_l_ha: number | null
   total_liters: number | null
   mixture: string | null
   area_ha: number | null
@@ -34,9 +33,6 @@ type Operation = {
   total_amount: number | null
   amount_unit: string | null
   usage_per_mu: number | null
-  temperature_c: number | null
-  relative_humidity: number | null
-  kp: number | null
   speed_ms: number | null
   average_altitude_m: number | null
   supervisor_name: string | null
@@ -53,13 +49,9 @@ type OperationEditDraft = {
   takeoff_count: string
   flight_hours: string
   flight_minutes: string
-  volume_l_ha: string
   total_liters: string
   mixture: string
   area_ha: string
-  temperature_c: string
-  relative_humidity: string
-  kp: string
   speed_ms: string
   average_altitude_m: string
   supervisor_name: string
@@ -77,13 +69,9 @@ const emptyOperationEditDraft: OperationEditDraft = {
   takeoff_count: '',
   flight_hours: '',
   flight_minutes: '',
-  volume_l_ha: '',
   total_liters: '',
   mixture: '',
   area_ha: '',
-  temperature_c: '',
-  relative_humidity: '',
-  kp: '',
   speed_ms: '',
   average_altitude_m: '',
   supervisor_name: '',
@@ -185,13 +173,9 @@ function operationEditDraftFrom(operation: Operation): OperationEditDraft {
     takeoff_count: operation.takeoff_count === null ? '' : String(operation.takeoff_count),
     flight_hours: operation.flight_time_minutes === null ? '' : String(Math.floor(flightMinutes / 60)),
     flight_minutes: operation.flight_time_minutes === null ? '' : String(flightMinutes % 60),
-    volume_l_ha: operation.volume_l_ha === null ? '' : String(operation.volume_l_ha),
     total_liters: operation.total_liters === null ? '' : String(operation.total_liters),
     mixture: operation.mixture ?? '',
     area_ha: operation.area_ha === null ? '' : String(operation.area_ha),
-    temperature_c: operation.temperature_c === null ? '' : String(operation.temperature_c),
-    relative_humidity: operation.relative_humidity === null ? '' : String(operation.relative_humidity),
-    kp: operation.kp === null ? '' : String(operation.kp),
     speed_ms: operation.speed_ms === null ? '' : String(operation.speed_ms),
     average_altitude_m: operation.average_altitude_m === null ? '' : String(operation.average_altitude_m),
     supervisor_name: operation.supervisor_name ?? '',
@@ -293,7 +277,7 @@ export function OperationsPage({ userId }: { userId: string }) {
       await Promise.all([
         supabase
           .from('operations')
-          .select('id, operation_number, status, farm_id, municipality, field_location, departure_at, returned_at, operation_ended_at, task_type, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, flight_time_seconds, volume_l_ha, total_liters, mixture, area_ha, area_mu, total_amount, amount_unit, usage_per_mu, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name, created_at, notes')
+          .select('id, operation_number, status, farm_id, municipality, field_location, departure_at, returned_at, operation_ended_at, task_type, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, flight_time_seconds, total_liters, mixture, area_ha, area_mu, total_amount, amount_unit, usage_per_mu, speed_ms, average_altitude_m, supervisor_name, equipper_name, created_at, notes')
           .eq('org_id', currentOrgId)
           .order('departure_at', { ascending: false, nullsFirst: false })
           .order('created_at', { ascending: false })
@@ -368,7 +352,7 @@ export function OperationsPage({ userId }: { userId: string }) {
     let operationOffset = operationRows.length
     while (hasMoreOperations) {
       const { data, error: operationPageError } = await supabase.from('operations')
-        .select('id, operation_number, status, farm_id, municipality, field_location, departure_at, returned_at, operation_ended_at, task_type, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, flight_time_seconds, volume_l_ha, total_liters, mixture, area_ha, area_mu, total_amount, amount_unit, usage_per_mu, temperature_c, relative_humidity, kp, speed_ms, average_altitude_m, supervisor_name, equipper_name, created_at, notes')
+        .select('id, operation_number, status, farm_id, municipality, field_location, departure_at, returned_at, operation_ended_at, task_type, drone_asset_id, pilot_id, takeoff_count, flight_time_minutes, flight_time_seconds, total_liters, mixture, area_ha, area_mu, total_amount, amount_unit, usage_per_mu, speed_ms, average_altitude_m, supervisor_name, equipper_name, created_at, notes')
         .eq('org_id', currentOrgId)
         .order('departure_at', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
@@ -649,13 +633,9 @@ export function OperationsPage({ userId }: { userId: string }) {
       flight_time_seconds: updatedFlightMinutes === editingOperation.flight_time_minutes
         ? editingOperation.flight_time_seconds
         : updatedFlightMinutes === null ? null : updatedFlightMinutes * 60,
-      volume_l_ha: optionalNumber(operationEditDraft.volume_l_ha),
       total_liters: optionalNumber(operationEditDraft.total_liters),
       mixture: operationEditDraft.mixture.trim() || null,
       area_ha: optionalNumber(operationEditDraft.area_ha),
-      temperature_c: optionalNumber(operationEditDraft.temperature_c),
-      relative_humidity: optionalNumber(operationEditDraft.relative_humidity),
-      kp: optionalNumber(operationEditDraft.kp),
       speed_ms: optionalNumber(operationEditDraft.speed_ms),
       average_altitude_m: optionalNumber(operationEditDraft.average_altitude_m),
       supervisor_name: operationEditDraft.supervisor_name.trim() || null,
@@ -909,13 +889,9 @@ export function OperationsPage({ userId }: { userId: string }) {
                         {operation.area_mu !== null && <div><dt>Área fumigada</dt><dd>{operation.area_mu} Mu</dd></div>}
                         {operation.total_amount !== null && <div><dt>Cantidad aplicada</dt><dd>{operation.total_amount} {operation.amount_unit ?? 'L/Kg'}</dd></div>}
                         {operation.usage_per_mu !== null && <div><dt>Uso por Mu</dt><dd>{operation.usage_per_mu} L/Kg/Mu</dd></div>}
-                        {operation.volume_l_ha !== null && <div><dt>Volumen</dt><dd>{operation.volume_l_ha} L/ha</dd></div>}
                         {operation.total_liters !== null && <div><dt>Litros totales</dt><dd>{operation.total_liters} L</dd></div>}
                         {operation.mixture && <div><dt>Mezcla</dt><dd>{operation.mixture}</dd></div>}
                         {operation.area_ha !== null && <div><dt>Área</dt><dd>{operation.area_ha} ha</dd></div>}
-                        {operation.temperature_c !== null && <div><dt>Temperatura</dt><dd>{operation.temperature_c} °C</dd></div>}
-                        {operation.relative_humidity !== null && <div><dt>Humedad relativa</dt><dd>{operation.relative_humidity}%</dd></div>}
-                        {operation.kp !== null && <div><dt>KP</dt><dd>{operation.kp}</dd></div>}
                         {operation.speed_ms !== null && <div><dt>Velocidad</dt><dd>{operation.speed_ms} m/s</dd></div>}
                         {operation.average_altitude_m !== null && <div><dt>Altura promedio</dt><dd>{operation.average_altitude_m} m</dd></div>}
                         {operation.supervisor_name && <div><dt>Supervisor</dt><dd>{operation.supervisor_name}</dd></div>}
@@ -1016,19 +992,9 @@ export function OperationsPage({ userId }: { userId: string }) {
                   <label>Minutos<input type="number" min="0" max="59" step="1" value={operationEditDraft.flight_minutes} onChange={(event) => setOperationEditDraft((current) => ({ ...current, flight_minutes: event.target.value }))} /></label>
                 </div>
               </div>
-              <div className="operation-form-grid">
-                <label>Volumen (L/ha)<input type="number" min="0" step="any" value={operationEditDraft.volume_l_ha} onChange={(event) => setOperationEditDraft((current) => ({ ...current, volume_l_ha: event.target.value }))} /></label>
-                <label>Litros totales<input type="number" min="0" step="any" value={operationEditDraft.total_liters} onChange={(event) => setOperationEditDraft((current) => ({ ...current, total_liters: event.target.value }))} /></label>
-              </div>
+              <label>Litros totales<input type="number" min="0" step="any" value={operationEditDraft.total_liters} onChange={(event) => setOperationEditDraft((current) => ({ ...current, total_liters: event.target.value }))} /></label>
               <label>Mezcla<input value={operationEditDraft.mixture} onChange={(event) => setOperationEditDraft((current) => ({ ...current, mixture: event.target.value }))} /></label>
-              <div className="operation-form-grid">
-                <label>Área realizada (ha)<input type="number" min="0" step="any" value={operationEditDraft.area_ha} onChange={(event) => setOperationEditDraft((current) => ({ ...current, area_ha: event.target.value }))} /></label>
-                <label>Temperatura (°C)<input type="number" step="any" value={operationEditDraft.temperature_c} onChange={(event) => setOperationEditDraft((current) => ({ ...current, temperature_c: event.target.value }))} /></label>
-              </div>
-              <div className="operation-form-grid">
-                <label>Humedad relativa (%)<input type="number" min="0" max="100" step="any" value={operationEditDraft.relative_humidity} onChange={(event) => setOperationEditDraft((current) => ({ ...current, relative_humidity: event.target.value }))} /></label>
-                <label>KP<input type="number" min="0" step="any" value={operationEditDraft.kp} onChange={(event) => setOperationEditDraft((current) => ({ ...current, kp: event.target.value }))} /></label>
-              </div>
+              <label>Área realizada (ha)<input type="number" min="0" step="any" value={operationEditDraft.area_ha} onChange={(event) => setOperationEditDraft((current) => ({ ...current, area_ha: event.target.value }))} /></label>
               <div className="operation-form-grid">
                 <label>Velocidad (m/s)<input type="number" min="0" step="any" value={operationEditDraft.speed_ms} onChange={(event) => setOperationEditDraft((current) => ({ ...current, speed_ms: event.target.value }))} /></label>
                 <label>Altura promedio (m)<input type="number" min="0" step="any" value={operationEditDraft.average_altitude_m} onChange={(event) => setOperationEditDraft((current) => ({ ...current, average_altitude_m: event.target.value }))} /></label>

@@ -35,3 +35,9 @@ registrado sea menor al 20%. El mismo archivo no se puede importar dos veces.
 Si eliminaste las operaciones de un archivo y quieres importarlo otra vez,
 cárgalo de nuevo y libera su registro cuando la aplicación lo detecte como
 duplicado; confirma solo si sus operaciones anteriores ya no existen.
+
+El reporte **Fumigaciones** calcula área, cantidad aplicada, uso por Mu,
+velocidad, altura, espaciamiento entre hileras y estadísticas de batería a
+partir de los tramos importados. Los campos Dosis promedio, Temperatura,
+Humedad y KP se retiraron del registro y del reporte porque no vienen en el
+archivo de vuelos.
